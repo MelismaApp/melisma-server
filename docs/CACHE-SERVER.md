@@ -60,7 +60,15 @@ is the whole job.
 ```
 
 `key`, `cache` and `ms` are not part of the contract; they are there for whoever is watching
-what the server is doing.
+what the server is doing. `isrc` is the recording, when known (see player ids below).
+
+When any part of the answer came through Spicy Lyrics, three more fields carry its attribution,
+which its terms make binding wherever the words are shown and the app renders: `credits`, a list
+of `{text, url}` naming the people behind a community sync (`Made by …`, `Uploaded by …`, or one
+`Made and uploaded by …`; empty for Apple's or Spotify's file served through it), `creditRequired:
+true`, and `sourceUrl: "https://spicylyrics.org"`. `providerName` then names the origin: `Spicy
+Lyrics`, `Apple Music via Spicy Lyrics`, `Spotify via Spicy Lyrics`, or `Spicy Lyrics (source not
+identified)`.
 
 **A document with no timing goes out as `format: "lrc"`** — plain text, one line per line —
 because TTML has no way to say "unsynced". Serialising it anyway would mean
@@ -310,6 +318,25 @@ This exists because pointing the app at a server moves every source failure out 
 reach. Its own developer menu can say why LRCLIB found nothing; it cannot say why the *server*
 found nothing, and "the server returned no lyrics" covers a source switched off, a token that
 expired last week and a track nobody has transcribed. Those need telling apart from a phone.
+
+## Spicy Lyrics, and what its terms bind
+
+`api.spicylyrics.org` serves community word syncs with Apple's and Spotify's files behind them, by
+Spotify id (preferred: an ISRC links to one release and can miss a sync the id finds), by ISRC, or
+by a search taken only when it calls the match `exact`. It is asked first, ahead of Apple. The
+application's secret key (`sl_sk_…`) is pasted under **Tokens**, saved once and never returned on
+any route, the Reveal button included. Their terms, and how the server keeps them:
+
+- **A key on every lookup.** The source is off while **Allow the local network** is on, since that
+  setting lets a lookup through without one. `isConfigured` says so, and the Sources tab shows it.
+- **Attribution wherever shown.** The envelope fields above, from the answer's `source` and
+  `UploadAttribution`, archived with the raw body as its note.
+- **Refetched within thirty days.** A cached answer that came through it is refreshed after thirty
+  days whatever `refreshDays` says. The archive is kept.
+- **No files.** The admin page offers no TTML download for words that came through it.
+- **One key.** The server has one, so nothing fetched under another key is ever merged with it.
+- 404 is a settled miss; 401 and 403 (the key), 429 and 503 (with `Retry-After`) are "not now" and
+  never cached as a miss.
 
 ## Musixmatch, through a relay
 

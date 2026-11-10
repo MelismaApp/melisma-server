@@ -360,6 +360,8 @@ licence changes what the sources' own terms allow. See [Sharing it](#sharing-it)
 ## Credits
 
 The sources, none of them affiliated with this:
+[Spicy Lyrics](https://spicylyrics.org) (community word syncs through its API, with a key; its
+terms bind the attribution the envelope carries),
 [AMLL TTML Database](https://github.com/amll-dev/amll-ttml-db) (CC0, community-timed),
 [lrc.red](https://lrc.red) (Apple Music's lyrics by ISRC, no token; asks for a named User-Agent
 and a credit, both given), [LRCLIB](https://lrclib.net), NetEase Cloud Music, Musixmatch, Spotify,

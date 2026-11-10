@@ -229,6 +229,20 @@
           </div>
 
           <div class="card">
+            <div class="title">Spicy Lyrics application key</div>
+            <div class="desc" style="margin-bottom: 10px">
+              The secret key (<code>sl_sk_…</code>) of your application at developers.spicylyrics.org.
+              Saved once and never shown again. Their terms: a key on every lookup, so this source stays
+              off while <strong>Allow the local network</strong> is on; their lyrics are refetched within
+              thirty days and are not downloaded as files; the people behind a sync are credited in the app.
+            </div>
+            <div class="inline">
+              <input type="password" class="mono" id="secret-spicyLyricsKey" placeholder="sl_sk_…" />
+              <button class="action primary" data-save-secret="spicyLyricsKey">Save</button>
+            </div>
+          </div>
+
+          <div class="card">
             <div class="title">Musixmatch user token</div>
             <div class="desc" style="margin-bottom: 10px">
               Optional. The server mints an anonymous one on demand; your own reaches more of

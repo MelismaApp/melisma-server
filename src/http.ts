@@ -32,6 +32,8 @@ export interface FetchResult {
   /** Round-trip time, for the admin page's connection test. */
   ms: number;
   error?: string;
+  /** `Retry-After` or `RateLimit-Reset`, in milliseconds, when the reply named one. */
+  retryAfterMs?: number;
 }
 
 // A name, a link and a way to get in touch: what the sources that state terms (lrc.red) ask for.
@@ -67,6 +69,7 @@ const DEFAULT_BURST = 1;
 const MIN_INTERVAL_MS: Record<string, number> = {
   'lrclib.net': 350,
   'lrc.red': 350,
+  'api.spicylyrics.org': 250,
   'api.amll.dev': 350,
   'music.163.com': 250,
   // The desktop host is discontinued; the Android player's is what works. Keyed by the host that
@@ -207,11 +210,12 @@ async function run(host: string, url: string, options: FetchOptions): Promise<Fe
     }
     const ms = Math.round(performance.now() - started);
 
-    if (response.status === 429) {
-      const retryAfter = Number.parseInt(response.headers.get('retry-after') ?? '', 10);
-      const waitMs = Number.isFinite(retryAfter) ? retryAfter * 1000 : 60_000;
-      backoffUntil.set(host, Date.now() + waitMs);
-    }
+    const retryAfter = Number.parseInt(
+      response.headers.get('retry-after') ?? response.headers.get('ratelimit-reset') ?? '',
+      10,
+    );
+    const retryAfterMs = Number.isFinite(retryAfter) ? retryAfter * 1000 : undefined;
+    if (response.status === 429) backoffUntil.set(host, Date.now() + (retryAfterMs ?? 60_000));
 
     return {
       ok: response.ok,
@@ -221,6 +225,7 @@ async function run(host: string, url: string, options: FetchOptions): Promise<Fe
       contentType: response.headers.get('content-type') ?? '',
       ms,
       error: response.ok ? undefined : `HTTP ${response.status}`,
+      retryAfterMs,
     };
   } catch (error) {
     return {

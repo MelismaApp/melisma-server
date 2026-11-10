@@ -115,6 +115,8 @@ export const SECRET_NAMES = [
   'spotifyClientId',
   'spotifyClientSecret',
   'musixmatchUserToken',
+  /** A Spicy Lyrics application's secret key (`sl_sk_…`). Never shown again once saved. */
+  'spicyLyricsKey',
   /**
    * A TIDAL developer application's client credentials, for turning the track id the TIDAL app
    * publishes into an ISRC. See `src/playerId.ts`.
@@ -141,6 +143,8 @@ export type SecretName = (typeof SECRET_NAMES)[number];
  * file by ISRC without the token, so it sits right behind.
  */
 export const PROVIDER_DEFAULTS: Record<string, ProviderSetting> = {
+  // Hand-made community syncs first; Apple's and Spotify's files arrive through it too.
+  spicylyrics: { enabled: true, priority: 0 },
   apple: { enabled: true, priority: 0 },
   lrcred: { enabled: true, priority: 1 },
   amll: { enabled: true, priority: 1 },

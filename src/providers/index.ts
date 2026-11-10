@@ -16,8 +16,9 @@ import { lrcred } from './lrcred.ts';
 import { musixmatch } from './musixmatch.ts';
 import { netease } from './netease.ts';
 import { spotify } from './spotify.ts';
+import { spicylyrics } from './spicylyrics.ts';
 
-export const PROVIDERS: Provider[] = [apple, lrcred, amll, netease, musixmatch, spotify, lrclib];
+export const PROVIDERS: Provider[] = [spicylyrics, apple, lrcred, amll, netease, musixmatch, spotify, lrclib];
 
 export function providerById(id: string): Provider | undefined {
   return PROVIDERS.find((provider) => provider.id === id);

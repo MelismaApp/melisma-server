@@ -827,8 +827,8 @@ export class Store {
     return out;
   }
 
-  putEntry(entry: Omit<CacheEntry, 'createdAt' | 'hits' | 'lastHitAt'>): void {
-    const now = Date.now();
+  putEntry(entry: Omit<CacheEntry, 'createdAt' | 'hits' | 'lastHitAt' | 'updatedAt'> & { updatedAt?: number }): void {
+    const now = entry.updatedAt ?? Date.now();
     this.db
       .prepare(
         `INSERT INTO entries

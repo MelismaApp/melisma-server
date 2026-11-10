@@ -1386,6 +1386,12 @@ $('#cache-remerge').addEventListener('click', async () => {
   await loadCache();
 });
 
+function fromSpicyLyrics(provenance) {
+  if (!provenance) return false;
+  return [provenance.timing, ...(provenance.syllables ?? []), provenance.translation, provenance.romanization, provenance.background]
+    .includes('spicylyrics');
+}
+
 /** The languages a track can be tagged with. See src/language.ts. */
 const LANGUAGE_NAMES = { nan: 'Taiwanese Hokkien', zh: 'Mandarin', yue: 'Cantonese' };
 
@@ -1445,14 +1451,17 @@ async function showEntry(key) {
             await loadCache();
           },
         }) : null,
-        el('a', {
-          class: 'action',
-          href: `/v1/lyrics?${downloadQuery(key, title, artist, about.durationMs ?? 0)}`,
-          target: '_blank',
-          rel: 'noreferrer',
-          text: 'Download TTML',
-          style: 'text-decoration: none',
-        }),
+        // Not for words that came through Spicy Lyrics: its terms say no files.
+        fromSpicyLyrics(provenance)
+          ? el('span', { class: 'desc', text: 'No TTML download: Spicy Lyrics terms' })
+          : el('a', {
+              class: 'action',
+              href: `/v1/lyrics?${downloadQuery(key, title, artist, about.durationMs ?? 0)}`,
+              target: '_blank',
+              rel: 'noreferrer',
+              text: 'Download TTML',
+              style: 'text-decoration: none',
+            }),
         // Two buttons because there are two intents, and one of them is destructive in a way that
         // cannot be undone: the audio analysis came from an endpoint Spotify has since withdrawn.
         role === 'admin' ? el('button', {

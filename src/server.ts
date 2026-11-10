@@ -29,6 +29,7 @@ import { parseLrc, writePlainText } from './format/lrc.ts';
 import { cacheKey, type TrackQuery } from './match.ts';
 import { isLanguage, languageOf, LANGUAGES } from './language.ts';
 import { parsePlayerId, withPlayerIsrc } from './playerId.ts';
+import { creditsOf, parseAttribution, sourceLabel, SPICY_LYRICS_URL } from './providers/spicylyrics.ts';
 import type { LyricsDocument, MergedDocument } from './model.ts';
 import { redact } from './http.ts';
 
@@ -301,6 +302,8 @@ async function handle(app: App, request: IncomingMessage, response: ServerRespon
       if (!name || !SECRET_NAMES.includes(name)) {
         return send(response, 400, { error: 'unknown secret' });
       }
+      // Its terms: the key goes in and is never returned on any route.
+      if (name === 'spicyLyricsKey') return send(response, 403, { error: 'this key is never shown again; paste a new one to replace it' });
       app.store.log('warn', null, `revealed ${name} to the admin page`);
       return send(response, 200, { value: app.settings.reveal(name) });
     }
@@ -668,6 +671,7 @@ async function lyrics(
 
   const format = url.searchParams.get('format');
   const credit = creditFor(app, resolution.key, resolution.document);
+  const spicy = spicyAttribution(app, resolution.key, resolution.document);
   response.setHeader('X-Cache', resolution.source);
   response.setHeader('X-Lyrics-Source', resolution.document.provenance.timing);
 
@@ -707,6 +711,8 @@ async function lyrics(
       lyrics: unsynced ? writePlainText(resolution.document) : writeTtml(resolution.document),
       source: resolution.document.provenance.timing,
       providerName: credit,
+      // Spicy Lyrics' terms: the people behind a community sync, and a link, wherever its words show.
+      ...(spicy ? { credits: creditsOf(spicy), creditRequired: true, sourceUrl: SPICY_LYRICS_URL } : {}),
       isrc,
       // Not part of the contract; useful when watching what the server is doing.
       key: resolution.key,
@@ -725,6 +731,8 @@ async function lyrics(
  */
 function creditFor(app: App, key: string, document: MergedDocument): string {
   const label = (id: string): string => {
+    // Named for where its file came from, as its terms ask.
+    if (id === 'spicylyrics') return sourceLabel(spicyAttribution(app, key, document)?.source ?? null);
     const contributed = id.startsWith('app:');
     const provider = providerById(contributed ? id.slice(4) : id);
     const name = provider?.label ?? id;
@@ -752,6 +760,15 @@ function creditFor(app: App, key: string, document: MergedDocument): string {
   }
 
   return borrowed.length > 0 ? `${credit} + ${borrowed.join(', ')}` : credit;
+}
+
+/** What Spicy Lyrics said about its file, when any part of the answer came from it. */
+function spicyAttribution(app: App, key: string, document: MergedDocument) {
+  const { provenance } = document;
+  const sources = [provenance.timing, ...provenance.syllables, provenance.translation, provenance.romanization, provenance.background];
+  if (!sources.includes('spicylyrics')) return null;
+  const note = app.store.getRaw(key).filter((raw) => raw.provider === 'spicylyrics').at(-1)?.note;
+  return parseAttribution(note) ?? { source: null };
 }
 
 /**

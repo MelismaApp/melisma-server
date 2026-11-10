@@ -820,7 +820,9 @@ export class Resolver {
       return { document: null, key, source: 'cache' };
     }
 
-    if (age > config.refreshDays * 86_400_000) return null;
+    // Spicy Lyrics' terms: what came from it is refetched within thirty days, whatever the refresh is.
+    const refreshDays = entry.merged.includes('"spicylyrics"') ? Math.min(config.refreshDays, 30) : config.refreshDays;
+    if (age > refreshDays * 86_400_000) return null;
 
     try {
       return { document: JSON.parse(entry.merged) as MergedDocument, key, source: 'cache' };
