@@ -275,7 +275,7 @@ let adminKey: string;
 before(async () => {
   app = createApp(':memory:');
   adminKey = app.settings.read().apiKey;
-  for (const id of ['spicylyrics', 'apple', 'lrcred', 'amll', 'netease', 'musixmatch', 'spotify', 'lrclib']) {
+  for (const id of ['spicylyrics', 'apple', 'lrcred', 'amll', 'netease', 'spotify', 'lrclib']) {
     app.settings.update({ [`provider.${id}.enabled`]: '0' });
   }
   app.settings.update({ 'server.allowLocalNetwork': '0' });
@@ -353,6 +353,6 @@ test('the key is never shown again', async () => {
   const refused = await authed('/admin/api/reveal', { method: 'POST', body: JSON.stringify({ name: 'spicyLyricsKey' }) });
   assert.equal(refused.status, 403);
   assert.ok(!(await refused.text()).includes('sl_sk_test'));
-  const other = await authed('/admin/api/reveal', { method: 'POST', body: JSON.stringify({ name: 'musixmatchUserToken' }) });
+  const other = await authed('/admin/api/reveal', { method: 'POST', body: JSON.stringify({ name: 'neteaseCookie' }) });
   assert.equal(other.status, 200, 'the other secrets are shown as before');
 });

@@ -2,8 +2,8 @@
  * Turning several sources into one document that is better than any of them.
  *
  * No single provider is best at everything. NetEase has hand-checked readings and
- * translations but only for East Asian music. Musixmatch has word timings for most Western
- * music and no translations at all. LRCLIB has broad coverage and usually only line timings.
+ * translations but only for East Asian music. Spicy Lyrics has hand-made word timings and
+ * Apple's and Spotify's files behind them. LRCLIB has broad coverage and usually only line timings.
  * Apple has the richest data and needs an account. The community database has hand-made
  * syllables and a translation into whichever language the transcriber spoke.
  *
@@ -94,7 +94,7 @@ export function merge(candidates: Candidate[], options: MergeOptions = {}): Merg
       summary.rejected = 'no lines';
     } else {
       if (candidate.doc.kind !== raw.doc.kind) {
-        // Said out loud, because "why did Apple lose to Musixmatch" is answerable only if the
+        // Said out loud, because "why did Apple lose to the other source" is answerable only if the
         // demotion is visible in the candidate list the admin page and `format=json` both show.
         summary.note = `timings say ${candidate.doc.kind}, not ${raw.doc.kind}`;
       }

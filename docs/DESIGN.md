@@ -68,8 +68,8 @@ re-asks only the sources that never got to answer — in the background, then re
 answered "no lyrics for this track" is left alone: that is a real answer, and re-asking it every play
 would be wasted requests for a result that will not change.
 
-The same care applies to a source that refuses in the body rather than the status. Musixmatch answers
-`200` with a rate-limit code inside, which the transport cannot see — so that path reports itself
+The same care applies to a source that refuses in the body rather than the status: one that answers
+`200` with a rate-limit code inside, which the transport cannot see. That path reports itself
 unreachable and backs the host off, rather than being filed as a settled miss for every track in a
 bulk run.
 
@@ -123,8 +123,8 @@ your Apple tokens.
 ## Rate limits, and bulk operations
 
 Each host has a minimum interval between requests, which keeps a single lookup polite. It says
-nothing about a hundred lookups in a row, and Musixmatch's guest token is limited over a longer
-window than any per-request gap covers.
+nothing about a hundred lookups in a row, and a source's account limit can span a longer window
+than any per-request gap covers.
 
 So a bulk re-lookup has its own delay between tracks (**Settings → Cache lifetime**), and can be
 paused and resumed while it runs. Pause matters more than stop: a re-lookup forces past the cache, so

@@ -249,7 +249,7 @@ test('an upgrade attempt does not retire the track for the life of the process',
   let secondAsked = 0;
   const second: Provider = {
     ...wordLevel,
-    id: 'musixmatch',
+    id: 'spicylyrics',
     fetch: async () => {
       secondAsked++;
       return { doc: syllableDoc(), match: 1, raw: { body: 'syllable', contentType: 'text/plain' } };
@@ -257,7 +257,7 @@ test('an upgrade attempt does not retire the track for the life of the process',
   };
   PROVIDERS.length = 0;
   PROVIDERS.push(lineTimed, wordLevel, second);
-  settings.update({ 'provider.netease.enabled': '0', 'provider.musixmatch.enabled': '0' });
+  settings.update({ 'provider.netease.enabled': '0', 'provider.spicylyrics.enabled': '0' });
 
   await resolver.resolve(TRACK);
 
@@ -276,7 +276,7 @@ test('an upgrade attempt does not retire the track for the life of the process',
   );
 
   // Now another. The key has already been through an upgrade, and that must not be the end of it.
-  settings.update({ 'provider.musixmatch.enabled': '1' });
+  settings.update({ 'provider.spicylyrics.enabled': '1' });
   await resolver.resolve(TRACK);
   assert.ok(
     await until(() => secondAsked > 0),

@@ -67,8 +67,9 @@ export interface App {
 export function createApp(databasePath: string): App {
   const store = new Store(databasePath);
   const settings = new Settings(store);
-  // The stored pace has to reach the transport before the first request, not after the first save.
-  settings.applyPacing();
+  // Before anything reads them: a removed source's settings are deleted, not carried.
+  const retired = settings.retire();
+  if (retired.length > 0) store.log('info', null, `removed the settings of a retired source: ${retired.join(', ')}`);
   settings.ensureApiKey();
   const resolver = new Resolver(store, settings);
   const refresher = new Refresher(store, settings);

@@ -14,7 +14,7 @@
 
 import { MERGE_VERSION, merge, type Candidate, type MergeResult } from './merge.ts';
 import { PACED_MARKER } from './http.ts';
-import { activeProviders, providerById, type Provider } from './providers/index.ts';
+import { activeProviders, providerById, readerFor, type Provider } from './providers/index.ts';
 import { cacheKey, type TrackQuery } from './match.ts';
 import { redact, sleep } from './http.ts';
 import type { Config, Settings } from './config.ts';
@@ -1035,7 +1035,7 @@ export class Resolver {
       // never merge it, which is worse than refusing it outright.
       const doc = contributed
         ? reparseByFormat(raw.body, raw.contentType)
-        : providerById(baseId)?.reparse(raw.body, raw.contentType) ?? null;
+        : readerFor(baseId)?.(raw.body, raw.contentType) ?? null;
       if (!doc) continue;
 
       candidates.push({

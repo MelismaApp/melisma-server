@@ -243,43 +243,6 @@
           </div>
 
           <div class="card">
-            <div class="title">Musixmatch user token</div>
-            <div class="desc" style="margin-bottom: 10px">
-              Optional. The server mints an anonymous one on demand; your own reaches more of
-              the catalogue. Paste the whole <code>musixmatchUserToken</code> cookie from a signed-in
-              musixmatch.com session rather than a bare token: a token only works with the client it
-              was issued for, and the cookie says which. A token Musixmatch refuses is set aside for
-              an anonymous one, and <strong>Test</strong> says so.
-            </div>
-            <div class="inline">
-              <input type="password" class="mono" id="secret-musixmatchUserToken" />
-              <button class="action" data-reveal="musixmatchUserToken">Reveal</button>
-              <button class="action primary" data-save-secret="musixmatchUserToken">Save</button>
-            </div>
-            <div class="desc" style="margin: 14px 0 10px">
-              Musixmatch refuses some cloud hosts' addresses. Through the relay in <code>worker/</code>,
-              set under <strong>Endpoints</strong>, it is asked from Cloudflare instead. These are the
-              Access service token that relay is gated by.
-            </div>
-            <label class="field" style="margin-top: 8px">
-              <span>Access Client ID (the one ending in <code>.access</code>)</span>
-              <div class="inline">
-                <input type="password" class="mono" id="secret-musixmatchRelayClientId" placeholder="…….access" />
-                <button class="action" data-reveal="musixmatchRelayClientId">Reveal</button>
-                <button class="action primary" data-save-secret="musixmatchRelayClientId">Save</button>
-              </div>
-            </label>
-            <label class="field" style="margin-top: 8px">
-              <span>Access Client Secret (64 hex characters)</span>
-              <div class="inline">
-                <input type="password" class="mono" id="secret-musixmatchRelayClientSecret" placeholder="64 hex characters" />
-                <button class="action" data-reveal="musixmatchRelayClientSecret">Reveal</button>
-                <button class="action primary" data-save-secret="musixmatchRelayClientSecret">Save</button>
-              </div>
-            </label>
-          </div>
-
-          <div class="card">
             <div class="title">TIDAL developer application</div>
             <div class="desc" style="margin-bottom: 10px">
               Optional. Turns the track id the TIDAL app publishes into an ISRC, so the sources are
@@ -599,23 +562,10 @@
               <input type="number" id="set-relookupPauseMs" />
               <span class="note">
                 Milliseconds. The per-source spacing keeps one lookup polite; this is for a hundred in
-                a row. Musixmatch's anonymous token is limited over a longer window than any
-                per-request gap covers — if a source starts refusing partway through a run, raise this.
+                a row. A source's account limit can span a longer window than any per-request gap
+                covers — if a source starts refusing partway through a run, raise this.
                 A refusal is now recorded as "could not ask" rather than "nothing here", so a throttled
                 run no longer writes itself into the cache, but it still wastes the run.
-              </span>
-            </label>
-            <label class="field">
-              <span>Shortest gap between Musixmatch lookups (ms)</span>
-              <input type="number" id="set-musixmatchMs" />
-              <span class="note">
-                Musixmatch throttles an account rather than an address, and wants tens of seconds —
-                thirty to sixty in practice. This is the gap between whole lookups: one lookup is three
-                calls to that host, so the allowance covers all of them rather than stopping after the
-                first. Nothing waits for it either — past a few seconds a request reports itself
-                unreachable and is asked again later, so raising this makes Musixmatch consulted less
-                often rather than making everything slower, and a bulk run proceeds at the pace of the
-                other five sources.
               </span>
             </label>
               <label class="field">
@@ -638,7 +588,6 @@
               <label class="field"><span>NetEase</span><input type="text" id="set-endpoint-netease" class="mono" /></label>
               <label class="field"><span>Apple API</span><input type="text" id="set-endpoint-apple" class="mono" /></label>
               <label class="field"><span>Apple storefront</span><input type="text" id="set-endpoint-appleStorefront" class="mono" placeholder="us" /></label>
-              <label class="field"><span>Musixmatch relay (HTTPS)</span><input type="text" id="set-endpoint-musixmatchRelay" class="mono" placeholder="https://mxm-relay.example.com" /></label>
             </div>
           </div>
 

@@ -11,7 +11,6 @@
  */
 
 import type { Store } from './db.ts';
-import { MUSIXMATCH_BURST, MUSIXMATCH_HOST, pace } from './http.ts';
 
 export interface ProviderSetting {
   enabled: boolean;
@@ -35,25 +34,10 @@ export interface Config {
    * How long to wait between tracks during a bulk re-lookup.
    *
    * The per-host floors in `http.ts` keep one lookup polite; they say nothing about a hundred lookups
-   * in a row. Musixmatch's guest token is rate-limited over a longer window than any per-request gap
-   * covers, so this is the knob for it — raise it if a source starts refusing partway through a run.
+   * in a row. A source's account limit can span a longer window than any per-request gap covers, so
+   * this is the knob for it — raise it if a source starts refusing partway through a run.
    */
   relookupPauseMs: number;
-
-  /**
-   * The shortest gap between two Musixmatch *lookups*, in milliseconds.
-   *
-   * Lookups, not requests, and the distinction is the whole of it: one lookup is three calls to that host
-   * — mint a token, find the track, fetch the words — so spending the gap on the first meant the second
-   * was always too early and the source could never answer at all. A turn is an allowance big enough for
-   * one lookup; see `BURST` in `http.ts`.
-   *
-   * A setting rather than a constant because it is a property of the account and the day, not of this
-   * code: reported as needing thirty to sixty seconds. Nothing waits that long — past a few seconds a
-   * request reports itself unreachable and is asked again later, so raising this makes Musixmatch
-   * consulted less often rather than making everything slower.
-   */
-  musixmatchPaceMs: number;
 
   /**
    * How often to run `BL_TOKEN_REFRESH_COMMAND`, in minutes.
@@ -83,8 +67,6 @@ export interface Config {
   amllBaseUrl: string;
   appleApiBase: string;
   appleStorefront: string;
-  /** Empty for none. Musixmatch refuses the server's own address; see `worker/relay.js`. */
-  musixmatchRelayUrl: string;
 
   secrets: Record<SecretName, string>;
 }
@@ -114,7 +96,6 @@ export const SECRET_NAMES = [
    */
   'spotifyClientId',
   'spotifyClientSecret',
-  'musixmatchUserToken',
   /** A Spicy Lyrics application's secret key (`sl_sk_…`). Never shown again once saved. */
   'spicyLyricsKey',
   /**
@@ -123,15 +104,26 @@ export const SECRET_NAMES = [
    */
   'tidalClientId',
   'tidalClientSecret',
-  /** The Cloudflare Access service token the Musixmatch relay is gated by. */
-  'musixmatchRelayClientId',
-  'musixmatchRelayClientSecret',
   'neteaseCookie',
   'appleBearerToken',
   'appleMediaUserToken',
 ] as const;
 
 export type SecretName = (typeof SECRET_NAMES)[number];
+
+/**
+ * The settings of a removed source, deleted at boot rather than ignored so a token for it is not
+ * kept, shown or sent again. What the archive already holds from it is left where it is.
+ */
+export const RETIRED_SETTINGS = [
+  'secret.musixmatchUserToken',
+  'secret.musixmatchRelayClientId',
+  'secret.musixmatchRelayClientSecret',
+  'endpoint.musixmatchRelay',
+  'throttle.musixmatchMs',
+  'provider.musixmatch.enabled',
+  'provider.musixmatch.priority',
+] as const;
 
 /**
  * Everything on by default, because a source with no credentials is skipped rather than
@@ -149,7 +141,6 @@ export const PROVIDER_DEFAULTS: Record<string, ProviderSetting> = {
   lrcred: { enabled: true, priority: 1 },
   amll: { enabled: true, priority: 1 },
   netease: { enabled: true, priority: 2 },
-  musixmatch: { enabled: true, priority: 3 },
   spotify: { enabled: true, priority: 4 },
   lrclib: { enabled: true, priority: 5 },
 };
@@ -161,8 +152,6 @@ const DEFAULTS = {
   negativeTtlHours: 48,
   refreshDays: 30,
   relookupPauseMs: 1_000,
-  // Thirty seconds, from what the account actually tolerates. Nothing waits for it; see the field.
-  musixmatchPaceMs: 30_000,
   tokenRefreshMinutes: 50,
   allowLocalNetwork: true,
   lrclibBaseUrl: 'https://lrclib.net',
@@ -170,7 +159,6 @@ const DEFAULTS = {
   amllBaseUrl: 'https://api.amll.dev',
   appleApiBase: 'https://amp-api.music.apple.com',
   appleStorefront: 'us',
-  musixmatchRelayUrl: '',
 };
 
 export class Settings {
@@ -237,7 +225,6 @@ export class Settings {
       negativeTtlHours: int(raw['cache.negativeTtlHours'], DEFAULTS.negativeTtlHours),
       refreshDays: int(raw['cache.refreshDays'], DEFAULTS.refreshDays),
       relookupPauseMs: int(raw['cache.relookupPauseMs'], DEFAULTS.relookupPauseMs),
-      musixmatchPaceMs: int(raw['throttle.musixmatchMs'], DEFAULTS.musixmatchPaceMs),
       tokenRefreshMinutes: int(
         value('refresh.everyMinutes', 'BL_TOKEN_REFRESH_MINUTES'),
         DEFAULTS.tokenRefreshMinutes,
@@ -255,10 +242,6 @@ export class Settings {
       appleApiBase: trimSlash(value('endpoint.apple', 'BL_APPLE_API') ?? DEFAULTS.appleApiBase),
       appleStorefront: (value('endpoint.appleStorefront', 'BL_APPLE_STOREFRONT') ?? DEFAULTS.appleStorefront)
         .toLowerCase(),
-      // HTTPS only: the Access service token rides along with every request to it.
-      musixmatchRelayUrl: httpsOnly(
-        trimSlash(value('endpoint.musixmatchRelay', 'BL_MUSIXMATCH_RELAY') ?? DEFAULTS.musixmatchRelayUrl),
-      ),
 
       secrets,
     };
@@ -279,19 +262,17 @@ export class Settings {
       if (!isWritable(key)) continue;
       this.store.setSetting(key, value === null ? null : String(value).trim());
     }
-    // The transport keeps its own per-host floors, so a saved pace has to be pushed to it. Done here
-    // rather than at the call site: a setting that only takes effect on the next restart is a setting
-    // somebody will change twice and then distrust.
-    this.applyPacing();
   }
 
-  /** Pushes the configured per-host pacing into the transport. Called on read-at-boot and on save. */
-  applyPacing(): void {
-    const config = this.read();
-    pace(MUSIXMATCH_HOST, config.musixmatchPaceMs);
-    // The relay is the same account asking, so it gets the same pace and the same burst.
-    const relay = hostOf(config.musixmatchRelayUrl);
-    if (relay) pace(relay, config.musixmatchPaceMs, MUSIXMATCH_BURST);
+  /**
+   * Deletes what a removed source left in the settings store, so a token for it is not kept, shown or
+   * sent again. Run at boot: a value pasted in since is gone the next time the server starts.
+   */
+  retire(): string[] {
+    const stored = this.store.allSettings();
+    const gone = RETIRED_SETTINGS.filter((key) => key in stored);
+    for (const key of gone) this.store.setSetting(key, null);
+    return gone;
   }
 
   /**
@@ -346,14 +327,12 @@ function isWritable(key: string): boolean {
     'cache.negativeTtlHours',
     'cache.refreshDays',
     'cache.relookupPauseMs',
-    'throttle.musixmatchMs',
     'refresh.everyMinutes',
     'endpoint.lrclib',
     'endpoint.netease',
     'endpoint.amll',
     'endpoint.apple',
     'endpoint.appleStorefront',
-    'endpoint.musixmatchRelay',
   ].includes(key);
 }
 
@@ -371,18 +350,6 @@ function bool(raw: string | undefined, fallback: boolean): boolean {
 function int(raw: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(raw ?? '', 10);
   return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function httpsOnly(url: string): string {
-  return url.startsWith('https://') ? url : '';
-}
-
-function hostOf(url: string): string | null {
-  try {
-    return url ? new URL(url).host : null;
-  } catch {
-    return null;
-  }
 }
 
 function trimSlash(url: string): string {

@@ -266,7 +266,7 @@ test('NetEase falls back to the line-timed track when there is no yrc', () => {
   assert.equal(doc.kind, 'line');
 });
 
-// ---- Musixmatch and Spotify ----------------------------------------------
+// ---- richsync, read from the archive only ----------------------------------
 
 test('richsync chunks become syllables, whitespace becomes word boundaries', () => {
   const doc = parseRichSync(
@@ -300,6 +300,8 @@ test('richsync keeps the whole-line text only when the chunks agree with it', ()
   // Otherwise the syllables would sweep across text they do not match.
   assert.equal(disagreeing.lines[0].text, 'hello');
 });
+
+// ---- Spotify --------------------------------------------------------------
 
 test('Spotify lines get an end time and instrumental markers are dropped', () => {
   const doc = parseColorLyrics(

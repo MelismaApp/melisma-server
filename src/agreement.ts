@@ -23,7 +23,7 @@
  *  - LE SSERAFIM's *Irony* from NetEase is a Japanese song — different words, different language,
  *    starting 89 seconds into a 144-second track. Internally flawless, and it aligned with 0% of the
  *    lines of the three sources that agreed with each other at over 90%.
- *  - Musixmatch's *Borderline* is a different mix, 19.6 seconds displaced from the three sources that
+ *  - One source's *Borderline* is a different mix, 19.6 seconds displaced from the three sources that
  *    agree with each other to within 250ms. The words are right; the timings belong to another cut.
  *
  * The two get different treatment, which is the point of separating them. Wrong words are worthless

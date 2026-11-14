@@ -53,11 +53,11 @@ function fourLines(builder: (text: string, start: number, end: number) => LyricL
 test('the word-timed source owns the timing', () => {
   const result = merge([
     candidate('lrclib', fourLines(lineOnly), { priority: 0 }),
-    candidate('musixmatch', fourLines(timed), { priority: 9 }),
+    candidate('spicylyrics', fourLines(timed), { priority: 9 }),
   ]);
   // Precision beats the user's ordering: a line-timed backbone throws away syllables that
   // another source already has, and no amount of trust in LRCLIB gets them back.
-  assert.equal(result.document?.provenance.timing, 'musixmatch');
+  assert.equal(result.document?.provenance.timing, 'spicylyrics');
   assert.equal(result.document?.kind, 'syllable');
 });
 
@@ -239,7 +239,7 @@ test('a declared language beats an undeclared one when neither is preferred', ()
 test('a whole-line reading is borrowed, and credited', () => {
   const withReading = fourLines(lineOnly).map((l) => ({ ...l, romanized: `romaji ${l.text}` }));
   const result = merge([
-    candidate('musixmatch', fourLines(timed), { priority: 0 }),
+    candidate('spicylyrics', fourLines(timed), { priority: 0 }),
     candidate('netease', withReading, { priority: 1 }),
   ]);
   assert.equal(result.document?.provenance.romanization, 'netease');
@@ -292,7 +292,7 @@ test('background vocals are borrowed and slotted in by their timing', () => {
     line({ text: 'ooh', startMs: 5200, endMs: 6000, role: 'background' }),
   ];
   const result = merge([
-    candidate('musixmatch', fourLines(timed), { priority: 0 }),
+    candidate('spicylyrics', fourLines(timed), { priority: 0 }),
     candidate('apple', backing, { priority: 1 }),
   ]);
 
@@ -320,7 +320,7 @@ test('duet parts land on the right lines even when backing vocals were added', (
   ];
 
   const result = merge([
-    candidate('musixmatch', fourLines(timed), { priority: 0 }),
+    candidate('spicylyrics', fourLines(timed), { priority: 0 }),
     candidate('apple', backing, { priority: 1 }),
     candidate('amll', duet, { priority: 2 }),
   ]);
@@ -344,7 +344,7 @@ test('duet parts are borrowed when the backbone has only one voice', () => {
     oppositeAligned: index % 2 === 1,
   }));
   const result = merge([
-    candidate('musixmatch', fourLines(timed), { priority: 0 }),
+    candidate('spicylyrics', fourLines(timed), { priority: 0 }),
     candidate('apple', duet, { priority: 1 }),
   ]);
   assert.equal(result.document?.lines[1].agent, 'v2');

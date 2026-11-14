@@ -53,7 +53,7 @@ before(async () => {
   const original = [...PROVIDERS];
   PROVIDERS.length = 0;
   PROVIDERS.push(stub);
-  for (const id of ['apple', 'amll', 'netease', 'musixmatch', 'spotify']) {
+  for (const id of ['apple', 'amll', 'netease', 'spotify']) {
     app.settings.update({ [`provider.${id}.enabled`]: '0' });
   }
   app.settings.update({ 'provider.lrclib.enabled': '1' });

@@ -48,7 +48,7 @@ test('a source alone in another language is the wrong song', () => {
   const verdicts = crossCheck([
     subject('apple', ENGLISH),
     subject('lrclib', shifted(ENGLISH, 40)),
-    subject('musixmatch', shifted(ENGLISH, -30)),
+    subject('spicylyrics', shifted(ENGLISH, -30)),
     subject('netease', [
       at('乾いた鈴の音が響く', 89_500),
       at('古びた記憶へと誘う', 93_500),
@@ -93,7 +93,7 @@ test('the same words in another script are not the wrong song', () => {
   const verdicts = crossCheck([
     subject('spotify', traditional),
     subject('lrclib', shifted(traditional, 5)),
-    subject('musixmatch', shifted(traditional, -5)),
+    subject('spicylyrics', shifted(traditional, -5)),
     subject('apple', simplified),
   ]);
 
@@ -101,7 +101,7 @@ test('the same words in another script are not the wrong song', () => {
 });
 
 test('right words on another recording keeps the words and loses the clock', () => {
-  // Musixmatch's *Borderline*: a different mix, 19.6s displaced from three sources agreeing to within
+  // One source's *Borderline*: a different mix, 19.6s displaced from three sources agreeing to within
   // 250ms. Throwing it away would be wrong — the words are right, and may be the only copy.
   const verdicts = crossCheck([
     subject('apple', ENGLISH),
@@ -109,14 +109,14 @@ test('right words on another recording keeps the words and loses the clock', () 
     subject('spotify', shifted(ENGLISH, -40)),
     // Not a constant offset — that would be a different master and fine. Progressively adrift.
     subject(
-      'musixmatch',
+      'spicylyrics',
       ENGLISH.map((l, i) => line({ ...l, startMs: l.startMs + i * 5_000, endMs: l.endMs + i * 5_000 })),
     ),
   ]);
 
-  const musixmatch = verdicts.find((v) => v.provider === 'musixmatch');
-  assert.equal(musixmatch?.verdict.kind, 'wrong-recording');
-  assert.match(musixmatch?.verdict.detail ?? '', /agree with no other source/);
+  const other = verdicts.find((v) => v.provider === 'spicylyrics');
+  assert.equal(other?.verdict.kind, 'wrong-recording');
+  assert.match(other?.verdict.detail ?? '', /agree with no other source/);
 });
 
 test('a constant offset is a different master, not a different recording', () => {
@@ -130,7 +130,7 @@ test('a constant offset is a different master, not a different recording', () =>
     subject('apple', ENGLISH),
     subject('lrclib', shifted(ENGLISH, 60)),
     subject('spotify', shifted(ENGLISH, -40)),
-    subject('musixmatch', shifted(ENGLISH, 4_000)),
+    subject('spicylyrics', shifted(ENGLISH, 4_000)),
   ]);
   assert.deepEqual(new Set(verdicts.map((v) => v.verdict.kind)), new Set(['ok']));
 });

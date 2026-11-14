@@ -121,5 +121,4 @@ env:
     # reliable; `api.spotify.com` rate-limits a web-player token far too hard to depend on.
     - BL_SPOTIFY_CLIENT_ID
     - BL_SPOTIFY_CLIENT_SECRET
-    - BL_MUSIXMATCH_USER_TOKEN
     - BL_NETEASE_COOKIE

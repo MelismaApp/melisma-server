@@ -9,19 +9,26 @@
 
 import type { Config } from '../config.ts';
 import type { Provider } from './types.ts';
+import { RETIRED_READERS, type ArchiveReader } from './retired.ts';
 import { amll } from './amll.ts';
 import { apple } from './apple.ts';
 import { lrclib } from './lrclib.ts';
 import { lrcred } from './lrcred.ts';
-import { musixmatch } from './musixmatch.ts';
 import { netease } from './netease.ts';
 import { spotify } from './spotify.ts';
 import { spicylyrics } from './spicylyrics.ts';
 
-export const PROVIDERS: Provider[] = [spicylyrics, apple, lrcred, amll, netease, musixmatch, spotify, lrclib];
+export const PROVIDERS: Provider[] = [spicylyrics, apple, lrcred, amll, netease, spotify, lrclib];
 
 export function providerById(id: string): Provider | undefined {
   return PROVIDERS.find((provider) => provider.id === id);
+}
+
+/** What can read an archived body from `id`: the provider, or the reader left behind for a retired one. */
+export function readerFor(id: string): ArchiveReader | undefined {
+  const provider = providerById(id);
+  if (provider) return (body, contentType) => provider.reparse(body, contentType);
+  return RETIRED_READERS[id];
 }
 
 /**

@@ -603,14 +603,12 @@ function fillSettings(config) {
   $('#set-translationLang').value = config.translationLang ?? '';
   $('#set-refreshDays').value = config.refreshDays ?? '';
   $('#set-relookupPauseMs').value = config.relookupPauseMs ?? '';
-  $('#set-musixmatchMs').value = config.musixmatchPaceMs ?? '';
   $('#set-negativeTtlHours').value = config.negativeTtlHours ?? '';
   $('#set-endpoint-amll').value = config.amllBaseUrl ?? '';
   $('#set-endpoint-lrclib').value = config.lrclibBaseUrl ?? '';
   $('#set-endpoint-netease').value = config.neteaseBaseUrl ?? '';
   $('#set-endpoint-apple').value = config.appleApiBase ?? '';
   $('#set-endpoint-appleStorefront').value = config.appleStorefront ?? '';
-  $('#set-endpoint-musixmatchRelay').value = config.musixmatchRelayUrl ?? '';
   $('#set-server-host').value = config.host ?? '';
   $('#set-server-port').value = config.port ?? '';
   $('#set-allowLocalNetwork').checked = config.allowLocalNetwork !== false;
@@ -632,14 +630,12 @@ $('#settings-save').addEventListener('click', async () => {
     'merge.translationLang': $('#set-translationLang').value,
     'cache.refreshDays': $('#set-refreshDays').value,
     'cache.relookupPauseMs': $('#set-relookupPauseMs').value,
-    'throttle.musixmatchMs': $('#set-musixmatchMs').value,
     'cache.negativeTtlHours': $('#set-negativeTtlHours').value,
     'endpoint.amll': $('#set-endpoint-amll').value,
     'endpoint.lrclib': $('#set-endpoint-lrclib').value,
     'endpoint.netease': $('#set-endpoint-netease').value,
     'endpoint.apple': $('#set-endpoint-apple').value,
     'endpoint.appleStorefront': $('#set-endpoint-appleStorefront').value,
-    'endpoint.musixmatchRelay': $('#set-endpoint-musixmatchRelay').value,
     'server.host': $('#set-server-host').value,
     'server.port': $('#set-server-port').value,
     'server.allowLocalNetwork': $('#set-allowLocalNetwork').checked ? '1' : '0',
@@ -996,8 +992,8 @@ $('#fit-relookup').addEventListener('click', () => {
 /**
  * Asks again only where the answer could actually change.
  *
- * The whole library is the obvious button and the wrong one: Musixmatch tolerates one request every
- * thirty to sixty seconds, so four hundred tracks is hours of requests, and most of them were matched by
+ * The whole library is the obvious button and the wrong one: a source paced in tens of seconds makes
+ * four hundred tracks hours of requests, and most of them were matched by
  * a Spotify id and answered by everything that was ever going to answer. The server works out which ones
  * have a reason, and says what the reasons are before anything is asked.
  */

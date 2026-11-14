@@ -43,8 +43,8 @@ The app works well without it — this makes it better at the two things a phone
 
 ## What it does
 
-🎼 **Merges six sources into one document.** Apple Music, AMLL, NetEase, Musixmatch, Spotify and
-LRCLIB, all asked at once — then one is chosen to own the timing and the rest are borrowed from, a
+🎼 **Merges seven sources into one document.** Spicy Lyrics, Apple Music, lrc.red, AMLL, NetEase,
+Spotify and LRCLIB, all asked at once — then one is chosen to own the timing and the rest are borrowed from, a
 field at a time.
 
 🔁 **Renews the Spotify token by itself.** The image carries a Chromium and drives it, because
@@ -89,8 +89,8 @@ admin:   http://127.0.0.1:8787/
 api key: 41edb5cc…
 ```
 
-Open the admin page, paste that key to sign in, and it already works: **LRCLIB, AMLL, NetEase and
-Musixmatch need no account**, and between them cover most music including word-by-word timing.
+Open the admin page, paste that key to sign in, and it already works: **LRCLIB, AMLL, lrc.red and
+NetEase need no account**, and between them cover most music including word-by-word timing.
 [Tokens](#tokens) add to that.
 
 | Command | |
@@ -157,7 +157,6 @@ while you go and find its token costs nothing.
 | Apple's word-by-word lyrics, romanizations and translations | [Apple developer + media user token](docs/TOKENS.md#apple-music) | months / session |
 | The lyrics the Spotify app shows | [Spotify `sp_dc` cookie](docs/TOKENS.md#spotify-sp_dc-cookie) | ~1 year |
 | Reliable ISRCs and cover art | [Spotify client id + secret](docs/TOKENS.md#spotify-application) | forever |
-| A wider Musixmatch catalogue | [Musixmatch user token](docs/TOKENS.md#musixmatch) | months |
 | Regional NetEase catalogues | [NetEase cookie](docs/TOKENS.md#netease) | months |
 
 **→ [docs/TOKENS.md](docs/TOKENS.md) has step-by-step instructions for every one**, including why the
@@ -228,34 +227,6 @@ stage, no lockfile to keep in step.
 > `kamal-proxy` always sets, so there are two locks. The consequence is that a deployed server always
 > wants the key, including from the app, which is the right way round.
 
-### The Musixmatch relay
-
-Musixmatch's load balancer answers some cloud hosts with a `403` to every request, token or not;
-an Oracle Cloud VM is one. `worker/` is a Cloudflare Worker that asks from Cloudflare's network
-instead. It relays only the four calls the server makes, and it sits behind Cloudflare Access with
-a service token. It checks the Access token itself as well, and refuses everything until it knows
-the Access application.
-
-In this order, so the gate exists before anything is relayed:
-
-1. **Zero Trust → Access → Service auth → Service tokens:** create one, and copy its Client ID and
-   Client Secret.
-2. **Access → Applications → Self-hosted:** the relay's hostname (`mxm-relay.asu.tw` in
-   `worker/wrangler.toml`), with one policy: action **Service Auth**, include that service token.
-   Note its **Application Audience (AUD) tag** and your team domain
-   (`https://<team>.cloudflareaccess.com`).
-3. **Deploy and configure the Worker:**
-   ```sh
-   cd worker
-   npx wrangler deploy
-   npx wrangler secret put ACCESS_TEAM_DOMAIN   # https://<team>.cloudflareaccess.com
-   npx wrangler secret put ACCESS_AUD           # the AUD tag
-   ```
-4. **Check the gate:** `curl -i https://mxm-relay.asu.tw/ws/1.1/token.get` must be refused by
-   Access, not answered.
-5. **Admin page:** **Settings → Endpoints → Musixmatch relay** is `https://mxm-relay.asu.tw`, and
-   the Client ID and Secret go in the **Musixmatch** card. **Test** should then match a song.
-
 ## Configuration
 
 All of this is editable in the admin page and stored in the database, so none of it needs a restart.
@@ -272,7 +243,7 @@ An environment variable overrides the stored value and shows read-only in the pa
 | `BL_TOKEN_REFRESH_MINUTES` | `50` | how often to renew the Spotify token |
 | `BL_TOKEN_REFRESH_COMMAND` | — | replace the built-in browser harvest with your own command |
 | `BL_LRCLIB_URL` `BL_NETEASE_URL` `BL_AMLL_URL` `BL_APPLE_API` `BL_APPLE_STOREFRONT` | | endpoint overrides |
-| `BL_APPLE_BEARER_TOKEN` `BL_APPLE_MEDIA_USER_TOKEN` `BL_SP_DC_COOKIE` `BL_SPOTIFY_WEB_TOKEN` `BL_SPOTIFY_CLIENT_ID` `BL_SPOTIFY_CLIENT_SECRET` `BL_MUSIXMATCH_USER_TOKEN` `BL_NETEASE_COOKIE` | | the [tokens](docs/TOKENS.md) |
+| `BL_APPLE_BEARER_TOKEN` `BL_APPLE_MEDIA_USER_TOKEN` `BL_SP_DC_COOKIE` `BL_SPOTIFY_WEB_TOKEN` `BL_SPOTIFY_CLIENT_ID` `BL_SPOTIFY_CLIENT_SECRET` `BL_NETEASE_COOKIE` | | the [tokens](docs/TOKENS.md) |
 
 Admin page only, with no environment override: how long to trust "no lyrics exist" (48 h), how long
 before a found document is refreshed (30 days), the pause between tracks in a bulk re-lookup (1 s),
@@ -364,8 +335,7 @@ The sources, none of them affiliated with this:
 terms bind the attribution the envelope carries),
 [AMLL TTML Database](https://github.com/amll-dev/amll-ttml-db) (CC0, community-timed),
 [lrc.red](https://lrc.red) (Apple Music's lyrics by ISRC, no token; asks for a named User-Agent
-and a credit, both given), [LRCLIB](https://lrclib.net), NetEase Cloud Music, Musixmatch, Spotify,
-Apple Music.
+and a credit, both given), [LRCLIB](https://lrclib.net), NetEase Cloud Music, Spotify, Apple Music.
 
 The Hokkien detector's tables (`src/hokkien/`) are built from 台華線頂對照典 by 鄭良偉 and 楊允言
 and English Wiktionary (CC BY-SA 4.0), iTaigi (CC0) and OpenCC (Apache-2.0); see

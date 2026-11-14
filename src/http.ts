@@ -3,7 +3,7 @@
  *
  * Most of what this server talks to is somebody's donated time and bandwidth: LRCLIB is
  * community-run and asks people not to hammer it, the AMLL API is one volunteer's server,
- * and NetEase and Musixmatch are being used through endpoints they never published. So every
+ * and NetEase is being used through endpoints it never published. So every
  * request is serialised per host behind a minimum interval, and a 429 backs off for real
  * rather than being retried immediately.
  *
@@ -42,27 +42,16 @@ const USER_AGENT =
   'contact https://github.com/MelismaApp/melisma-server/issues)';
 
 /** Politeness per host: one request at a time, with a floor on the gap between them. */
-/** Named because the pace of this one is a setting, and two spellings of a host key is a silent bug. */
-export const MUSIXMATCH_HOST = 'apic.musixmatch.com';
 
 /**
  * How many requests one turn at a host is worth.
  *
- * The interval below is the gap between *lookups*, and a lookup is not one request. Musixmatch takes
- * three: mint a token if there is none, `matcher.track.get` to find the track, then `track.richsync.get`
- * or `track.subtitle.get` for the words. Spending the whole interval on the first of those means the
- * second is always too early, is refused, and the source can never return lyrics at all — which is
- * exactly what happened when this was one request per interval, and it shipped.
- *
- * So a turn is a small allowance rather than a single request: enough for one lookup's worth of calls,
- * refilled over the interval. Four rather than three, because a retry inside a lookup should not cost it
- * the lyrics. Every other host is one, which is the old behaviour.
+ * A lookup at some hosts is several requests — a token, a match, the words — and an interval spent on
+ * the first leaves the second always too early, so the source can never answer at all. A turn is an
+ * allowance big enough for one lookup, refilled over the interval; one for every host that has not said
+ * otherwise, which is the plain floor.
  */
-export const MUSIXMATCH_BURST = 4;
-
-const BURST: Record<string, number> = {
-  [MUSIXMATCH_HOST]: MUSIXMATCH_BURST,
-};
+const BURST: Record<string, number> = {};
 
 const DEFAULT_BURST = 1;
 
@@ -72,9 +61,6 @@ const MIN_INTERVAL_MS: Record<string, number> = {
   'api.spicylyrics.org': 250,
   'api.amll.dev': 350,
   'music.163.com': 250,
-  // The desktop host is discontinued; the Android player's is what works. Keyed by the host that
-  // is actually called, or the interval silently reverts to the default.
-  [MUSIXMATCH_HOST]: 30_000, // a setting; see `pace`
   'amp-api.music.apple.com': 200,
   'spclient.wg.spotify.com': 200,
   'open.spotify.com': 200,
@@ -86,7 +72,7 @@ const DEFAULT_INTERVAL_MS = 150;
  * How long a request will wait for its host's turn before giving up on this attempt.
  *
  * The floors above are politeness measured in hundreds of milliseconds, and waiting them out is free.
- * Musixmatch is not like that: it wants tens of seconds between requests, and a floor that *waits* would
+ * A source that wants tens of seconds between requests is not like that: a floor that *waits* would
  * turn that into two different disasters. A phone asking for lyrics would sit for half a minute on the
  * sixth source when five have already answered; and a run over four hundred tracks would take the whole
  * of the slowest source's pace for every single track, hours of it, whether or not that source had
@@ -112,8 +98,8 @@ export const PACED_MARKER = 'is paced at';
 /**
  * Sets a host's minimum interval at runtime.
  *
- * Musixmatch's tolerance is a property of the account rather than of this code, and it changes — hence a
- * setting rather than a constant. Applied at boot and whenever settings are saved.
+ * A host's tolerance can be a property of an account rather than of this code, and it changes — so a
+ * provider may set it rather than hard-code it.
  */
 export function pace(host: string, ms: number, burst = BURST[host] ?? DEFAULT_BURST): void {
   MIN_INTERVAL_MS[host] = Math.max(0, ms);
@@ -299,8 +285,8 @@ function hostOf(url: string): string {
  * Stops asking a host for a while, at a provider's request.
  *
  * `run` already backs off on an HTTP 429, but some services answer 200 and put the real status in the
- * body — Musixmatch does, which means the transport cannot see the refusal at all and only the provider
- * that parsed it knows. This lets it say so, and every later request to that host then short-circuits
+ * body, which means the transport cannot see the refusal at all and only the provider that parsed it
+ * knows. This lets it say so, and every later request to that host then short-circuits
  * with a synthetic 429 rather than adding to the pile.
  *
  * Which matters more than the wasted requests: a short-circuited request is `isUnavailable`, so the

@@ -31,7 +31,7 @@ function timed(text: string, startMs: number, endMs: number): LyricLine {
 }
 
 /**
- * A line held in a single fragment, which is what Musixmatch richsync returns for CJK.
+ * A line held in a single fragment, which is what one source's word sync returned for CJK.
  *
  * Structurally identical to word-sync — one fragment with a start and an end — so nothing downstream
  * can tell the difference by looking at the shape.
@@ -170,16 +170,16 @@ test('a claim is only ever lowered', () => {
 // ---- the payoff -------------------------------------------------------------
 
 test('a genuinely word-timed source takes the backbone from a coarse claim', () => {
-  // The reported symptom, from the app: "Musixmatch timing always seems worse — the Apple one should
+  // The reported symptom, from the app: "that source's timing always seems worse — the Apple one should
   // beat it at least". Ranking could not fix it, because both answers called themselves word-synced and
   // the tier is the one thing a preference may not overrule. So the tier had to become true.
-  const musixmatch = candidate('musixmatch', FOUR_COARSE, 3);
+  const other = candidate('spicylyrics', FOUR_COARSE, 3);
   const apple = candidate('apple', FOUR_TIMED, 0);
 
-  const result = merge([musixmatch, apple], { durationMs: 200_000 });
+  const result = merge([other, apple], { durationMs: 200_000 });
 
   assert.equal(result.document?.provenance.timing, 'apple');
-  const demoted = result.summaries.find((s) => s.provider === 'musixmatch');
+  const demoted = result.summaries.find((s) => s.provider === 'spicylyrics');
   assert.match(demoted?.note ?? '', /timings say line/, 'and it should say why, in the candidate list');
 });
 
@@ -201,11 +201,11 @@ test('a coarse document does not claim word timing in the merged result', () => 
   // document's kind was taken from "does any line have syllables at all" — which a document of whole
   // lines held in one fragment each does. So the candidate list reported line timing while the cached and
   // served document claimed word timing, which is the claim the app ranks on.
-  const only = candidate('musixmatch', FOUR_COARSE, 3);
+  const only = candidate('spicylyrics', FOUR_COARSE, 3);
   const result = merge([only], { durationMs: 200_000 });
 
   assert.equal(result.document?.kind, 'line', 'the served document must say what it can support');
-  assert.equal(result.summaries.find((s) => s.provider === 'musixmatch')?.kind, 'line');
+  assert.equal(result.summaries.find((s) => s.provider === 'spicylyrics')?.kind, 'line');
 });
 
 test('a source with the wrong clock cannot take the spine back on priority', () => {
@@ -221,7 +221,7 @@ test('a source with the wrong clock cannot take the spine back on priority', () 
   const result = merge(
     [
       // Most trusted, and adrift from everyone: exactly the combination that used to win.
-      { provider: 'musixmatch', doc: document(drifting), match: 1, priority: 0 },
+      { provider: 'spicylyrics', doc: document(drifting), match: 1, priority: 0 },
       { provider: 'lrclib', doc: document(lineOnlyEnglish(0)), match: 1, priority: 5 },
       { provider: 'netease', doc: document(lineOnlyEnglish(60)), match: 1, priority: 6 },
       { provider: 'spotify', doc: document(lineOnlyEnglish(-40)), match: 1, priority: 7 },
@@ -229,7 +229,7 @@ test('a source with the wrong clock cannot take the spine back on priority', () 
     { durationMs: 200_000 },
   );
 
-  assert.notEqual(result.document?.provenance.timing, 'musixmatch');
-  const note = result.summaries.find((s) => s.provider === 'musixmatch')?.note ?? '';
+  assert.notEqual(result.document?.provenance.timing, 'spicylyrics');
+  const note = result.summaries.find((s) => s.provider === 'spicylyrics')?.note ?? '';
   assert.ok(note, 'and the candidate list should say why it lost the clock');
 });

@@ -117,7 +117,7 @@ It is built from the merge's provenance, so it says what actually happened:
 
 ```
 AMLL TTML Database · timed by cybaka520
-Musixmatch + NetEase translation, NetEase reading
+Apple Music + NetEase translation, NetEase reading
 LRCLIB + AMLL TTML Database timings
 ```
 
@@ -186,7 +186,7 @@ Two things are worth saying here about *why* the server holds what it holds.
 each song against every service — ISRC, Spotify, Apple, NetEase and QQ ids — and hands the lot
 over with the lyrics, to anybody, with no token of any kind. That makes it the only *free* source
 of an ISRC here, which means a server with no credentials configured at all still accumulates
-identity simply by being used. LRCLIB, NetEase and Musixmatch each report the album name and a
+identity simply by being used. LRCLIB and NetEase each report the album name and a
 duration from the match they had already made.
 
 NetEase's cover art is the one thing deliberately left: its search returns a `picId` rather than a
@@ -337,25 +337,6 @@ any route, the Reveal button included. Their terms, and how the server keeps the
 - **One key.** The server has one, so nothing fetched under another key is ever merged with it.
 - 404 is a settled miss; 401 and 403 (the key), 429 and 503 (with `Retry-After`) are "not now" and
   never cached as a miss.
-
-## Musixmatch, through a relay
-
-Musixmatch's AWS load balancer answers the deployed server's address with a `403` to every
-request, token or not, while the same requests from a home connection or from Cloudflare are
-answered. So `endpoint.musixmatchRelay` can point the server at `worker/relay.js`, a Cloudflare
-Worker, instead. Its setup is in the README.
-
-- **Gated by Cloudflare Access**, with a service token the server sends as
-  `CF-Access-Client-Id`/`-Secret`. The Worker also verifies the `Cf-Access-Jwt-Assertion` itself
-  (signature, audience, issuer, expiry), so a request that reaches it some other way is refused.
-  Until it is told the Access application, it refuses everything. Its `workers.dev` and preview
-  addresses are off, since those would skip Access.
-- **Not an open proxy:** only `token.get`, `matcher.track.get`, `track.richsync.get` and
-  `track.subtitle.get`, by GET, to `apic.musixmatch.com`, with none of the request's headers.
-- **HTTPS only** on the server's side, since the service token goes with every request. An
-  `http://` relay is ignored.
-- **Paced as Musixmatch is**: same interval, same allowance per lookup.
-- **Logs off** on the Worker. The query carries the Musixmatch user token.
 
 ## What the server deliberately does not do
 

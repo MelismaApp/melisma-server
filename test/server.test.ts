@@ -18,7 +18,7 @@ before(async () => {
   // the cache, and a test that reaches the network is a test that fails on a train.
   app = createApp(':memory:');
   apiKey = app.settings.read().apiKey;
-  for (const id of ['spicylyrics', 'apple', 'lrcred', 'amll', 'netease', 'musixmatch', 'spotify', 'lrclib']) {
+  for (const id of ['spicylyrics', 'apple', 'lrcred', 'amll', 'netease', 'spotify', 'lrclib']) {
     app.settings.update({ [`provider.${id}.enabled`]: '0' });
   }
 
@@ -365,7 +365,7 @@ test('the app can contribute lyrics the server could not reach', async () => {
     method: 'POST',
     body: JSON.stringify({
       track,
-      provider: 'musixmatch',
+      provider: 'lrclib',
       format: 'lrc',
       body: '[00:01.00]<00:01.00>one <00:02.00>two\n[00:05.00]three\n[00:09.00]four',
     }),
@@ -378,7 +378,7 @@ test('the app can contribute lyrics the server could not reach', async () => {
   // takes part in the merge from now on.
   const raw = app.store.getRaw(body.key);
   assert.equal(raw.length, 1);
-  assert.equal(raw[0].provider, 'app:musixmatch');
+  assert.equal(raw[0].provider, 'app:lrclib');
 });
 
 test('a contribution that is not lyrics is refused', async () => {
@@ -481,7 +481,7 @@ test('the status route reports every source without leaking a credential', async
     };
 
     const byId = new Map(body.sources.map((source) => [source.id, source]));
-    assert.equal(byId.size, 8, 'every source should be reported, including ones that cannot run');
+    assert.equal(byId.size, 7, 'every source should be reported, including ones that cannot run');
     // Disabled in this suite's setup, and that is a different thing from missing a token.
     assert.match(byId.get('lrclib')!.detail, /off on the server/i);
     // Enabled but with only one of the two tokens Apple needs.
@@ -725,7 +725,7 @@ test('the library lists a song with everything held about it', async () => {
       kind: 'syllable',
       hasTranslation: true,
       hasRomanization: true,
-      provenance: { timing: 'amll', syllables: ['musixmatch'] },
+      provenance: { timing: 'amll', syllables: ['netease'] },
       lines: [
         { role: 'lead', text: 'one', syllables: [{ text: 'one', startMs: 1, endMs: 2 }] },
         { role: 'lead', text: 'two', syllables: [] },
@@ -820,9 +820,6 @@ test('everything the harvest collects reaches the library', async () => {
       neteaseId: 536_622_304,
       neteaseAlbumId: 1,
       publishTime: 1_521_000_000_000,
-      musixmatchTrackId: 99,
-      musixmatchCommontrackId: 12,
-      hasRichsync: true,
       lrclibId: 7,
       instrumental: false,
     },
@@ -838,7 +835,6 @@ test('everything the harvest collects reaches the library', async () => {
     ['isrc', 'JPU901800227'],
     ['apple', '1537460612'],
     ['netease', '536622304'],
-    ['musixmatch track', '99'],
     ['lrclib', '7'],
   ]) {
     assert.equal(row.ids[name], value, `id "${name}" did not reach the library`);
@@ -1265,7 +1261,7 @@ test('the source test reports every source, and asks about a real track', async 
   // Every source appears whether or not it could be asked. A source test that silently omits the
   // ones it skipped is how "why is Apple not answering" stays unanswered.
   const ids = body.sources.map((source: { id: string }) => source.id).sort();
-  assert.deepEqual(ids, ['amll', 'apple', 'lrclib', 'lrcred', 'musixmatch', 'netease', 'spicylyrics', 'spotify']);
+  assert.deepEqual(ids, ['amll', 'apple', 'lrclib', 'lrcred', 'netease', 'spicylyrics', 'spotify']);
 
   // All disabled in this harness, so nothing reached the network and every answer says why.
   for (const source of body.sources) {

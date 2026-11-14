@@ -1,6 +1,6 @@
 /**
- * Musixmatch's `richsync` — word-by-word timing for most Western music, and the only
- * word-level source that needs no account at all.
+ * The `richsync` format, as the archive holds it from a retired source: word-by-word timing, read
+ * only to re-merge what was archived. Nothing fetches it any more; see `providers/retired.ts`.
  *
  * The body is a JSON string holding one object per line:
  *

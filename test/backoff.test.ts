@@ -8,7 +8,7 @@ import { backOff, isUnavailable, pace, request } from '../src/http.ts';
 /**
  * Declining to ask a host that has just refused.
  *
- * `run` backs off by itself on an HTTP 429, which covers services that say so in the status. Musixmatch
+ * `run` backs off by itself on an HTTP 429, which covers services that say so in the status. One source
  * does not: it answers **200** and puts the real status in the body, so the transport sees a perfectly
  * good response and only the provider that parsed it knows the token was rate-limited.
  *
@@ -28,7 +28,7 @@ before(async () => {
   server = createServer((_request, response) => {
     hits++;
     response.writeHead(200, { 'Content-Type': 'application/json' });
-    // Exactly Musixmatch's shape: a 200 carrying a refusal.
+    // The shape of a source that refuses in the body: a 200 carrying a refusal.
     response.end(JSON.stringify({ message: { header: { status_code: 401 } } }));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -66,7 +66,7 @@ test('backing off again does not shorten the window', async () => {
 /**
  * A host paced in tens of seconds is skipped, not waited for.
  *
- * Musixmatch wants thirty to sixty seconds between requests. A floor that waits would mean two separate
+ * A source that wants thirty to sixty seconds between requests. A floor that waits would mean two separate
  * disasters: a phone sitting half a minute on the sixth source when five have already answered, and a run
  * over four hundred tracks taking the slowest source's pace for every one of them — hours, whether or not
  * that source had anything to add. Past a few seconds the request is not made and not waited for; it
@@ -107,8 +107,8 @@ test('a host paced beyond patience is skipped rather than waited for', async () 
 });
 
 test('a paced host still allows one whole lookup through', async () => {
-  // The regression this exists to stop, and it shipped: Musixmatch takes three requests to answer — mint
-  // a token, `matcher.track.get`, then the richsync — all to the same host. With a turn worth one request,
+  // The regression this exists to stop, and it shipped: a lookup at one host took three requests — a
+  // token, a match, then the words — all to the same host. With a turn worth one request,
   // the second was always too early and got the synthetic 429, so the source could not return lyrics at
   // all. The pace is between lookups, and a lookup is not one request.
   const paced = createServer((_request, response) => {
@@ -120,13 +120,13 @@ test('a paced host still allows one whole lookup through', async () => {
   const host = new URL(at).host;
 
   try {
-    // The real setting: tens of seconds between lookups, with Musixmatch's allowance.
+    // The real setting: tens of seconds between lookups, with a lookup's allowance.
     pace(host, 45_000, 4);
 
     const first = await request(`${at}/token`);
     const second = await request(`${at}/matcher`);
-    const third = await request(`${at}/richsync`);
-    for (const [name, reply] of [['token', first], ['matcher', second], ['richsync', third]] as const) {
+    const third = await request(`${at}/words`);
+    for (const [name, reply] of [['token', first], ['matcher', second], ['words', third]] as const) {
       assert.equal(reply.status, 200, `${name} was refused, so no lyrics could ever come back`);
     }
 

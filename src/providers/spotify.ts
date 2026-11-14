@@ -31,8 +31,8 @@ const LYRICS_BASE = 'https://spclient.wg.spotify.com/color-lyrics/v2/track';
 /**
  * Blinding Lights — the track the source test asks for.
  *
- * Fixed, and chosen because it certainly has lyrics: verified live at 200 with 40 line-synced lines
- * from Musixmatch. That makes an empty answer a statement about the token rather than about the
+ * Fixed, and chosen because it certainly has lyrics: verified live at 200 with 40 line-synced lines.
+ * That makes an empty answer a statement about the token rather than about the
  * catalogue, which is the only thing a token test can usefully distinguish.
  */
 export const TEST_TRACK_ID = '0VjIjW4GlUZAMYd2vXMi3b';
@@ -176,7 +176,7 @@ export const spotify: Provider = {
     }
 
     // A track that certainly has lyrics, so an empty answer is about the token rather than the
-    // catalogue: verified live at 200 with 40 line-synced lines from Musixmatch.
+    // catalogue: verified live at 200 with 40 line-synced lines.
     const probe = await request(`${LYRICS_BASE}/${TEST_TRACK_ID}?format=json`, {
       headers: {
         Accept: 'application/json',

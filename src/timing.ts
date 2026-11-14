@@ -16,11 +16,11 @@
  *
  * Three things the archive showed, and one it disproved:
  *
- *  - **A fragment per line, labelled word-sync.** Musixmatch richsync routinely returns one fragment
- *    holding an entire line for Chinese and Japanese: 咏春 came back as 45 "syllables" of ten characters
- *    each where NetEase had 467 of one, and Lemon as 47 against Apple's 273 and AMLL's 520. Nothing is
- *    out of order and nothing is missing — every line simply highlights in one block, which is
- *    line-sync wearing a word-sync hat. 18 of 135 Musixmatch documents were more than half such lines,
+ *  - **A fragment per line, labelled word-sync.** One source's word sync routinely returned one
+ *    fragment holding an entire line for Chinese and Japanese: 咏春 came back as 45 "syllables" of ten
+ *    characters each where NetEase had 467 of one, and Lemon as 47 against Apple's 273 and AMLL's 520.
+ *    Nothing is out of order and nothing is missing — every line simply highlights in one block, which
+ *    is line-sync wearing a word-sync hat. 18 of 135 of its documents were more than half such lines,
  *    against 0 of 80 from NetEase, 0 of 12 from AMLL and 1 of 157 from Apple.
  *
  *  - **One timestamp, repeated.** Apple serves unsynced lyrics as the same TTML it uses for synced

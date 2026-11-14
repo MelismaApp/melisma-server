@@ -1,6 +1,6 @@
 # Tokens
 
-**You do not need any of this to start.** LRCLIB, the AMLL community database, NetEase and Musixmatch
+**You do not need any of this to start.** LRCLIB, the AMLL community database, lrc.red and NetEase
 need no account at all, they are on by default, and between them they cover most music including
 word-by-word timing. This page is for going further.
 
@@ -14,7 +14,6 @@ belongs to.
 | The lyrics the Spotify app shows | [`sp_dc` cookie](#spotify-sp_dc-cookie) | ~1 year |
 | Reliable ISRCs, cover art and album metadata | [Spotify client id + secret](#spotify-application) | forever |
 | A working Spotify token right now, before the first refresh | [Spotify web token](#spotify-web-token) | ~1 hour |
-| A wider Musixmatch catalogue | [Musixmatch user token](#musixmatch) | months |
 | Regional NetEase catalogues, higher limits | [NetEase cookie](#netease) | months |
 
 **Where they go:** the **Tokens** tab of the admin page. Every one can also be set as an environment
@@ -135,21 +134,6 @@ setting a cookie at all.
 
 ---
 
-## Musixmatch
-
-**Gives you:** more of the catalogue. Musixmatch already works with **no token** — the server mints
-an anonymous one on demand — so this is a coverage upgrade rather than a requirement.
-
-Take the `usertoken` from a signed-in Musixmatch session, then paste it into **Musixmatch user
-token**.
-
-> [!TIP]
-> Musixmatch rate-limits an anonymous token over a window longer than any per-request gap covers, and
-> it answers `200` with the refusal *inside the body*. If a bulk re-lookup starts logging
-> `matcher returned 401`, raise **the pause between tracks** in *Settings → Cache lifetime* and use
-> **Pause** on the run rather than stopping it.
-
----
 
 ## NetEase
 
@@ -170,7 +154,6 @@ credential at all.
 | Apple stops entirely, badge shows a past date | the [developer token](#apple-music) finally expired |
 | Spotify lyrics stop, admin page says no usable token | the [`sp_dc` cookie](#spotify-sp_dc-cookie) is a year old |
 | No ISRC or cover art on new tracks | no [application credentials](#spotify-application), and the player token is rate-limited |
-| Musixmatch logs `401` mid-run | throttled — raise the [bulk pause](#musixmatch) |
 
 *Test the sources* on the **Sources** tab runs one real lookup through everything enabled and reports
 what each source actually said. The **Log** tab filters by level and searches, which is usually faster

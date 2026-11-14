@@ -132,8 +132,8 @@ const CJK = /[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/;
 /**
  * The tracks a re-lookup could actually change something for.
  *
- * Asking every source about every track is the obvious thing and the wrong thing. Musixmatch tolerates
- * one request every thirty to sixty seconds, so four hundred tracks is three to seven hours of requests —
+ * Asking every source about every track is the obvious thing and the wrong thing. A source paced in
+ * tens of seconds makes four hundred tracks hours of requests —
  * and measured on a real library, 225 of 407 had nothing to gain: matched by a Spotify id, answered by
  * everything that was going to answer, already word-timed. Those cost six requests each and change
  * nothing.
