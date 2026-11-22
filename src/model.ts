@@ -112,6 +112,11 @@ export interface MergedDocument extends LyricsDocument {
   candidates: CandidateSummary[];
   /** Bumped whenever the merge changes, so old entries can be recomputed. */
   algorithmVersion: number;
+  /**
+   * When this document has to be deleted, in epoch milliseconds: set on one with a part from
+   * Spicy Lyrics, from the fetch of the response it was built on. See `spicyTerms.ts`.
+   */
+  expiresAt?: number;
 }
 
 export const EMPTY_DOCUMENT: LyricsDocument = {

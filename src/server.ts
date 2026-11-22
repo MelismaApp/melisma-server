@@ -82,6 +82,9 @@ export function createApp(databasePath: string): App {
   if (retired.length > 0) store.log('info', null, `removed the settings of a retired source: ${retired.join(', ')}`);
   // Before anything is served: the server may have been down past the day something fell due.
   deleteExpiredSpicyLyrics(store);
+  // Whatever the sweep found. A checkpoint owed for an earlier deletion is not remembered across
+  // a restart, and until it runs the deleted rows are still in the write-ahead log.
+  store.checkpoint();
   settings.ensureApiKey();
   const resolver = new Resolver(store, settings);
   const refresher = new Refresher(store, settings);
@@ -237,7 +240,7 @@ async function handle(app: App, request: IncomingMessage, response: ServerRespon
       return send(response, 200, health(app));
 
     case 'GET /v1/lyrics':
-      return lyrics(app, url, response, asker);
+      return lyrics(app, url, response, asker, principal.role !== 'local');
 
     case 'POST /v1/warm': {
       const asked = trackFromJson(await readJson(request));
@@ -679,6 +682,8 @@ async function lyrics(
   url: URL,
   response: ServerResponse,
   asker: number | null,
+  /** Whether the request carried a key, rather than being let in from the local network without. */
+  keyed: boolean,
 ): Promise<void> {
   const asked = trackFromParams(url.searchParams);
   if (!asked) return send(response, 400, { error: 'need at least a title' });
@@ -696,8 +701,17 @@ async function lyrics(
     countHit: asker !== null,
   });
 
+  // Spicy Lyrics' terms: its lyrics go only to a request that carried a key. Turning the local
+  // network on stops the source being asked, and what was cached from it before is not for a
+  // keyless request either: that one is served the merge of the other sources, where one is kept.
+  let document = resolution.document;
+  if (document && !keyed && fromSpicyLyrics(document)) {
+    const kept = parseMerged(app.store.getEntry(resolution.key)?.fallback);
+    document = kept && !fromSpicyLyrics(kept) ? kept : null;
+  }
+
   // Headers, because `format=ttml` has no envelope to put it in. On a miss too: a tag is still true.
-  const language = languageOf(app.store, resolution.key, track.isrc, resolution.document);
+  const language = languageOf(app.store, resolution.key, track.isrc, document);
   if (language) {
     response.setHeader('X-Lyrics-Language', language.language);
     response.setHeader('X-Lyrics-Language-Source', language.source);
@@ -706,7 +720,7 @@ async function lyrics(
   const isrc = track.isrc ?? app.store.isrcFor(resolution.key) ?? undefined;
   if (isrc) response.setHeader('X-Lyrics-Isrc', isrc);
 
-  if (!resolution.document) {
+  if (!document) {
     // Any non-2xx reads as "nothing found" to the app, which does not distinguish a miss
     // from a failure — a source that cannot answer simply contributes nothing. The body is
     // for a human debugging it.
@@ -721,10 +735,10 @@ async function lyrics(
   }
 
   const format = url.searchParams.get('format');
-  const credit = creditFor(app, resolution.key, resolution.document);
-  const spicy = spicyAttribution(app, resolution.key, resolution.document);
+  const credit = creditFor(app, resolution.key, document);
+  const spicy = spicyAttribution(app, resolution.key, document);
   response.setHeader('X-Cache', resolution.source);
-  response.setHeader('X-Lyrics-Source', resolution.document.provenance.timing);
+  response.setHeader('X-Lyrics-Source', document.provenance.timing);
 
   // Spicy Lyrics' terms: what came through it leaves in the app's envelope below and in no other
   // shape, whoever holds the key.
@@ -735,7 +749,7 @@ async function lyrics(
   // Bare TTML, for a source whose terms allow a file.
   if (format === 'ttml') {
     response.writeHead(200, { 'Content-Type': 'application/ttml+xml; charset=utf-8' });
-    return void response.end(writeTtml(resolution.document));
+    return void response.end(writeTtml(document));
   }
 
   // The structured document, for the admin page and anything that wants the model rather
@@ -746,7 +760,7 @@ async function lyrics(
       isrc,
       source: resolution.source,
       ms: resolution.ms,
-      document: resolution.document,
+      document,
     });
   }
 
@@ -760,13 +774,13 @@ async function lyrics(
   // Except for a document with no timing at all, which TTML cannot express without inventing
   // some: it would go out as line-synced with every line at 0 ms, and the app would believe
   // it. Plain text says what is actually known.
-  const unsynced = resolution.document.kind === 'static';
+  const unsynced = document.kind === 'static';
   return send(response, 200, {
     status: 200,
     data: {
       format: unsynced ? 'lrc' : 'ttml',
-      lyrics: unsynced ? writePlainText(resolution.document) : writeTtml(resolution.document),
-      source: resolution.document.provenance.timing,
+      lyrics: unsynced ? writePlainText(document) : writeTtml(document),
+      source: document.provenance.timing,
       providerName: credit,
       // Spicy Lyrics' terms: the people behind a community sync, and a link, wherever its words show;
       // and the moment the app has to delete its copy, counted from the fetch rather than from now.
@@ -775,7 +789,7 @@ async function lyrics(
             credits: creditsOf(spicy),
             creditRequired: true,
             sourceUrl: SPICY_LYRICS_URL,
-            expiresAt: spicyExpiry(app.store, resolution.key, resolution.document),
+            expiresAt: spicyExpiry(app.store, resolution.key, document),
           }
         : {}),
       isrc,

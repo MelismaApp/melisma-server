@@ -56,6 +56,8 @@ export interface Candidate {
   priority: number;
   /** Whose file this is, when the source serves another's. See `Provider.origin`. */
   origin?: string;
+  /** When the response this was read from was fetched. Not used by the merge; see `stampExpiry`. */
+  fetchedAt?: number;
   /**
    * Set when the other sources agree its timings belong to a different recording.
    *

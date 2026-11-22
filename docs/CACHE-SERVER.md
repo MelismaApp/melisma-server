@@ -334,6 +334,8 @@ any route, the Reveal button included. Their terms, and how the server keeps the
 
 - **A key on every lookup.** The source is off while **Allow the local network** is on, since that
   setting lets a lookup through without one. `isConfigured` says so, and the Sources tab shows it.
+  Lyrics cached from it before the setting was turned on are not served to a keyless request
+  either: that request gets the kept merge of the other sources, or a miss.
 - **Attribution wherever shown.** The envelope fields above, from the answer's `source` and
   `UploadAttribution`, kept beside the response and deleted with it.
 - **Never merged into what is kept.** Lyrics that may not be kept cannot be mixed into lyrics

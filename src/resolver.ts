@@ -12,14 +12,14 @@
  *   community database tomorrow. Two days, against thirty for a found document.
  */
 
-import { MERGE_VERSION, mergeApart, type Candidate, type MergeResult } from './merge.ts';
+import { MERGE_VERSION, mergeApart, type ApartResult, type Candidate, type MergeOptions, type MergeResult } from './merge.ts';
 import { PACED_MARKER } from './http.ts';
 import { activeProviders, providerById, readerFor, type Provider } from './providers/index.ts';
 import { cacheKey, type TrackQuery } from './match.ts';
 import { redact, sleep } from './http.ts';
 import type { Config, Settings } from './config.ts';
 import type { Store } from './db.ts';
-import { deleteExpiredRaw, isSpicyLyrics, sweepSpicyLyrics, withdrawRaw } from './spicyTerms.ts';
+import { deleteExpiredRaw, isSpicyLyrics, stampExpiry, sweepSpicyLyrics, withdrawRaw } from './spicyTerms.ts';
 import { document, line, type LyricsDocument, type MergedDocument } from './model.ts';
 import { parseTtml } from './format/ttml.ts';
 import { parseLrc } from './format/lrc.ts';
@@ -153,6 +153,15 @@ function plainTextDocument(body: string): LyricsDocument | null {
  * that a token fixed this morning is used this afternoon.
  */
 const RETRY_UNREACHABLE_MS = 6 * 3_600_000;
+
+/**
+ * The merge, with Spicy Lyrics apart from the rest: it may lead and borrow, and nothing borrows
+ * from it (`mergeApart`). A document it leads is marked with when it has to be deleted.
+ */
+function mergeKept(candidates: Candidate[], options: MergeOptions): ApartResult {
+  const result = mergeApart(candidates, options, isSpicyLyrics);
+  return { ...result, document: stampExpiry(result.document, candidates) };
+}
 
 export class Resolver {
   private readonly inFlight = new Map<string, Promise<Resolution>>();
@@ -929,6 +938,7 @@ export class Resolver {
           }
           this.store.recordAttempt(key, provider.id, 'lyrics', hadIsrc);
 
+          const fetchedAt = Date.now();
           this.store.putRaw({
             key,
             provider: provider.id,
@@ -936,6 +946,7 @@ export class Resolver {
             contentType: answer.raw.contentType,
             ok: true,
             note: answer.note ?? null,
+            fetchedAt,
           });
 
           candidates.push({
@@ -944,6 +955,7 @@ export class Resolver {
             match: answer.match,
             priority: config.providers[provider.id]?.priority ?? 99,
             origin: provider.origin,
+            fetchedAt,
           });
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
@@ -989,13 +1001,10 @@ export class Resolver {
       return { document: null, key, source: 'absent', candidates: [], ms };
     }
 
-    // Spicy Lyrics apart from the rest: it may lead and borrow, and nothing borrows from it. See
-    // `mergeApart`.
-    const result = mergeApart(
-      candidates,
-      { durationMs: track.durationMs, preferredTranslationLang: config.translationLang },
-      isSpicyLyrics,
-    );
+    const result = mergeKept(candidates, {
+      durationMs: track.durationMs,
+      preferredTranslationLang: config.translationLang,
+    });
 
     this.store.putEntry({
       key,
@@ -1068,17 +1077,17 @@ export class Resolver {
         match: 1,
         priority: config.providers[baseId]?.priority ?? 99,
         origin: providerById(baseId)?.origin,
+        fetchedAt: raw.fetchedAt,
       });
     }
 
     const result =
       candidates.length === 0
         ? null
-        : mergeApart(
-            candidates,
-            { durationMs: entry?.durationMs ?? 0, preferredTranslationLang: config.translationLang },
-            isSpicyLyrics,
-          );
+        : mergeKept(candidates, {
+            durationMs: entry?.durationMs ?? 0,
+            preferredTranslationLang: config.translationLang,
+          });
 
     if (!result?.document) {
       // Nothing usable left — every archived body either fails to parse now or was judged the wrong

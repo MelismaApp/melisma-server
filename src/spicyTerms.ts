@@ -43,6 +43,7 @@ export interface Sourced {
   provenance: Provenance;
   candidates?: Array<{ provider: string }>;
   algorithmVersion?: number;
+  expiresAt?: number;
 }
 
 /** Whether any part of a merged document came through Spicy Lyrics, or may have. */
@@ -67,13 +68,32 @@ function parts(document: Sourced): string[] {
 }
 
 /**
- * When a document's Spicy Lyrics parts have to be gone: the oldest fetch among them, plus the cap.
- * Null for a document with none. Zero when the response is not held, since nothing then says the
- * words are in time.
+ * Marks a document with a part from Spicy Lyrics with when it has to be gone: the fetch of the
+ * response it was built from, plus the cap. Written on the document rather than looked up later,
+ * because the response can be replaced by a newer one while this document is still the one cached,
+ * and the newer fetch's deadline is not this document's.
+ */
+export function stampExpiry<T extends Sourced | null>(
+  document: T,
+  candidates: Array<{ provider: string; fetchedAt?: number }>,
+): T {
+  if (!document || !fromSpicyLyrics(document)) return document;
+  const fetched = candidates
+    .filter((candidate) => isSpicyLyrics(candidate.provider) && candidate.fetchedAt !== undefined)
+    .map((candidate) => candidate.fetchedAt!);
+  return fetched.length === 0 ? document : { ...document, expiresAt: Math.min(...fetched) + SPICY_KEEP_MS };
+}
+
+/**
+ * When a document's Spicy Lyrics parts have to be gone. Null for a document with none. What was
+ * written on it when it was built; for one from before that was written, the oldest fetch among
+ * the responses held, plus the cap, and zero when none is held, since nothing then says the words
+ * are in time.
  */
 export function spicyExpiry(store: Store, key: string, document: Sourced): number | null {
   const named = parts(document);
   if (named.length === 0) return null;
+  if (typeof document.expiresAt === 'number') return document.expiresAt;
   const held = store.getRaw(key);
   let oldest = Infinity;
   for (const id of named) {
@@ -135,9 +155,21 @@ export function stripSpicyLyrics(copy: Store): { raw: number; documents: number 
  * Stops a source's response being merged from. For every other source it stays on disk, marked,
  * as evidence. Spicy Lyrics' is deleted, since a marked copy is still a copy, and the document
  * built on it goes with it rather than waiting for the next sweep.
+ *
+ * Not an expiry: what is recorded of having asked the source stays, as it does for any other, so
+ * an answer withdrawn as the wrong recording is not fetched straight back on the next play.
  */
 export function withdrawRaw(store: Store, key: string, provider: string, note: string): void {
   if (!isSpicyLyrics(provider)) return store.supersedeRaw(key, provider, note);
   store.deleteRaw(key, provider);
-  sweepSpicyLyrics(store, Date.now(), key);
+  for (const entry of store.entriesMentioning(IDS[0], key)) {
+    let document: Partial<Sourced> | null = null;
+    try {
+      document = JSON.parse(entry.merged) as Partial<Sourced>;
+    } catch {
+      // Unreadable, and it names the source: it goes.
+    }
+    if (!document?.provenance || fromSpicyLyrics(document as Sourced)) store.dropMerged(entry.key);
+  }
+  store.settle();
 }

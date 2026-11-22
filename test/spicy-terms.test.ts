@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import type { AddressInfo } from 'node:net';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 import { Store } from '../src/db.ts';
@@ -423,6 +424,49 @@ test('a deleted response is not left readable in the database file', () => {
   }
 });
 
+test('a checkpoint a reader held up is retried, and a restart does not forget it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'spicy-terms-'));
+  const path = join(dir, 'cache.db');
+  const onDisk = () => Buffer.concat([readFileSync(path), existsSync(`${path}-wal`) ? readFileSync(`${path}-wal`) : Buffer.alloc(0)]);
+  const reader = (): DatabaseSync => {
+    const db = new DatabaseSync(path);
+    db.exec('BEGIN');
+    db.prepare('SELECT COUNT(*) FROM raw').get();
+    return db;
+  };
+  try {
+    const store = new Store(path);
+    seed(store, '1'.repeat(22), { spicyAgeMs: 29 * DAY });
+    store.checkpoint();
+
+    // Somebody is reading, as a backup does, when the deletion happens.
+    let reading = reader();
+    assert.deepEqual(sweepSpicyLyrics(store), { raw: 1, documents: 1 });
+    assert.ok(onDisk().includes(WORDS[0]), 'the old page cannot be folded in under a reader');
+    reading.exec('ROLLBACK');
+    reading.close();
+    // The timer's next tick settles what is owed.
+    store.settle();
+    assert.equal(onDisk().includes(WORDS[0]), false);
+
+    // The same, and then the process is gone before any retry: the connection is never closed.
+    seed(store, '2'.repeat(22), { spicyAgeMs: 29 * DAY });
+    store.checkpoint();
+    reading = reader();
+    sweepSpicyLyrics(store);
+    assert.ok(onDisk().includes(WORDS[0]));
+    reading.exec('ROLLBACK');
+    reading.close();
+
+    const restarted = createApp(path);
+    assert.equal(onDisk().includes(WORDS[0]), false, 'starting up checkpoints, with nothing left to delete');
+    restarted.store.close();
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a backup holds none of it, whatever its age', () => {
   const dir = mkdtempSync(join(tmpdir(), 'spicy-terms-'));
   const path = join(dir, 'cache.db');
@@ -533,6 +577,43 @@ test('no file and no document of Spicy Lyrics lyrics, for any key; other sources
   const json = await withKey(adminKey, `/v1/lyrics?${lookup(OTHER)}&format=json`);
   assert.equal(json.status, 200);
   assert.equal(((await json.json()) as { document: MergedDocument }).document.lines.length, OTHER_LINES);
+});
+
+test('with the local network let in, a request without a key is not served its lyrics', async () => {
+  const backed = 'm'.repeat(22);
+  const alone = 'n'.repeat(22);
+  seed(app.store, backed, { spicyAgeMs: DAY, lrclibAgeMs: DAY, fallback: true });
+  seed(app.store, alone, { spicyAgeMs: DAY });
+  seed(app.store, OTHER, { timing: 'lrclib', lrclibAgeMs: DAY });
+  const keyless = (spotifyId: string) => fetch(`${base}/v1/lyrics?${lookup(spotifyId)}`);
+
+  assert.equal((await keyless(backed)).status, 401, 'off, a key is needed for anything');
+  app.settings.update({ 'server.allowLocalNetwork': '1' });
+  try {
+    // The merge of the other sources, where one is kept beside it.
+    const kept = await keyless(backed);
+    assert.equal(kept.status, 200);
+    const { data } = (await kept.json()) as { data: Record<string, unknown> };
+    assert.equal(data.source, 'lrclib');
+    assert.ok(String(data.lyrics).includes(OTHER_WORDS));
+    assert.equal(hasWords(JSON.stringify(data)), false);
+    assert.equal('expiresAt' in data || 'creditRequired' in data, false);
+
+    // Nothing, where none is.
+    const none = await keyless(alone);
+    assert.equal(none.status, 404);
+    assert.equal(hasWords(await none.text()), false);
+
+    // Another source's lyrics need no key, as the setting says; and a key still gets Spicy Lyrics'.
+    assert.equal((await keyless(OTHER)).status, 200);
+    for (const key of [adminKey, userKey]) {
+      const keyed = (await (await withKey(key, `/v1/lyrics?${lookup(alone)}`)).json()) as { data: Record<string, unknown> };
+      assert.equal(keyed.data.source, 'spicylyrics');
+      assert.ok(hasWords(String(keyed.data.lyrics)));
+    }
+  } finally {
+    app.settings.update({ 'server.allowLocalNetwork': '0' });
+  }
 });
 
 test('the raw response is never returned, to the admin or a user; another source’s still is', async () => {
@@ -649,9 +730,21 @@ test('a rebuild keeps it apart: its document served, the others merged beside it
   assert.ok(stored.fallback?.includes(OTHER_WORDS));
   assert.equal(hasWords(stored.fallback!), false, 'and nothing of it in what is kept');
 
-  // Twenty-eight days on, with nobody having asked in between.
-  app.store.putRaw({ ...app.store.getRaw(key).find((raw) => raw.provider === 'spicylyrics')!, fetchedAt: Date.now() - 29 * DAY });
-  assert.deepEqual(sweepSpicyLyrics(app.store, Date.now(), key), { raw: 1, documents: 1 });
+  // The document carries the deadline of the response it was built from.
+  const response = app.store.getRaw(key).find((raw) => raw.provider === 'spicylyrics')!;
+  const deadline = response.fetchedAt + SPICY_KEEP_MS;
+  assert.equal((JSON.parse(stored.merged!) as MergedDocument).expiresAt, deadline);
+  assert.equal(served.expiresAt, deadline);
+
+  // A refresh replaces the response while this document is still the one cached. Its deadline
+  // is its own: the newer fetch does not give the older lyrics another month.
+  app.store.putRaw({ ...response, fetchedAt: Date.now() });
+  const again = ((await (await withKey(adminKey, `/v1/lyrics?${lookup('e'.repeat(22))}`)).json()) as { data: Record<string, unknown> }).data;
+  assert.equal(again.expiresAt, deadline);
+
+  // At that deadline, with nobody having asked in between. The newer response is in time and stays.
+  assert.deepEqual(sweepSpicyLyrics(app.store, deadline - 1, key), { raw: 0, documents: 0 });
+  assert.deepEqual(sweepSpicyLyrics(app.store, deadline, key), { raw: 0, documents: 1 });
 
   const later = await withKey(adminKey, `/v1/lyrics?${lookup('e'.repeat(22))}`);
   assert.equal(later.status, 200, 'the track still has lyrics');
@@ -721,8 +814,11 @@ test('a withdrawn response is deleted, where another source’s is kept and mark
   const drop = (provider: string) =>
     withKey(adminKey, '/admin/api/drop-source', { method: 'POST', body: JSON.stringify({ key, provider }) });
 
+  app.store.recordAttempt(key, 'spicylyrics', 'lyrics');
   assert.equal((await drop('spicylyrics')).status, 200);
   assert.deepEqual(providersHeld(app.store, key), ['lrclib']);
+  // Still on record as asked, so the next play does not fetch straight back what was dropped.
+  assert.equal(app.store.attemptsFor(key).get('spicylyrics')?.outcome, 'lyrics');
   const after = held(app.store, key)!;
   assert.ok(after.includes(OTHER_WORDS) && !hasWords(after), 'rebuilt at once from the source that is left');
 
