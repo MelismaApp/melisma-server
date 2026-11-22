@@ -976,7 +976,10 @@ export class Resolver {
       // cache, where that is checked. What is left is the merge of the others, or one to rebuild.
       sweepSpicyLyrics(this.store, Date.now(), key);
       let existing = this.store.getEntry(key);
-      if (existing && !existing.merged && existing.mergeVersion < MERGE_VERSION && this.remerge(key, config)) {
+      // And not one the merge has moved on from, emptied or not: the cache would have rebuilt it
+      // before serving it, and a document from before Spicy Lyrics was kept apart can be a mix.
+      if (existing && existing.mergeVersion < MERGE_VERSION) {
+        this.remerge(key, config);
         existing = this.store.getEntry(key);
       }
       const ms = Math.round(performance.now() - started);

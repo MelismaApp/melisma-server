@@ -82,9 +82,6 @@ export function createApp(databasePath: string): App {
   if (retired.length > 0) store.log('info', null, `removed the settings of a retired source: ${retired.join(', ')}`);
   // Before anything is served: the server may have been down past the day something fell due.
   deleteExpiredSpicyLyrics(store);
-  // Whatever the sweep found. A checkpoint owed for an earlier deletion is not remembered across
-  // a restart, and until it runs the deleted rows are still in the write-ahead log.
-  store.checkpoint();
   settings.ensureApiKey();
   const resolver = new Resolver(store, settings);
   const refresher = new Refresher(store, settings);
@@ -101,8 +98,10 @@ export function createApp(databasePath: string): App {
  */
 function deleteExpiredSpicyLyrics(store: Store): number {
   const { raw, documents } = sweepSpicyLyrics(store);
-  // Again, in case a checkpoint owed for an earlier deletion was held up by a reader.
-  store.settle();
+  // Every time, not only after a deletion. A response a refresh replaced leaves its old page in
+  // the write-ahead log with nothing deleted to say so, and it has a deadline too; and at boot, a
+  // checkpoint the last process owed is not remembered. Held up by a reader, it stays owed.
+  store.scrub();
   if (raw > 0 || documents > 0) {
     store.log('info', 'spicylyrics', `deleted at twenty-eight days: ${raw} responses, ${documents} merged documents`);
   }

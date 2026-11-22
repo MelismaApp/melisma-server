@@ -62,8 +62,9 @@ is the whole job.
 `key`, `cache` and `ms` are not part of the contract; they are there for whoever is watching
 what the server is doing. `isrc` is the recording, when known (see player ids below).
 
-When the answer is Spicy Lyrics' (its timing and words, with at most a translation or reading
-borrowed from another source), four more fields carry what its terms bind. Three are its attribution, wherever the words are shown and the app renders: `credits`, a list
+When the answer is Spicy Lyrics' (it owns the timing; what it lacks may be borrowed from another
+source as for any leading source: a translation, a reading, backing vocals, word timings on lines
+it has none for), four more fields carry what its terms bind. Three are its attribution, wherever the words are shown and the app renders: `credits`, a list
 of `{text, url}` naming the people behind a community sync (`Made by …`, `Uploaded by …`, or one
 `Made and uploaded by …`; empty for Apple's or Spotify's file served through it), `creditRequired:
 true`, and `sourceUrl: "https://spicylyrics.org"`. `providerName` then names the origin: `Spicy
@@ -340,8 +341,9 @@ any route, the Reveal button included. Their terms, and how the server keeps the
   `UploadAttribution`, kept beside the response and deleted with it.
 - **Never merged into what is kept.** Lyrics that may not be kept cannot be mixed into lyrics
   that are, so nothing of Spicy Lyrics ever goes into another source's document. The other way is
-  harmless: its own document may borrow a translation or reading it lacks from the others, since
-  that document is deleted anyway. It is served when it is the best answer, meaning it leads the
+  harmless: its own document may borrow what it lacks from the others, as any leading source does
+  (a translation, a reading, backing vocals, word timings on lines it has none for), since that
+  document is deleted anyway. It is served when it is the best answer, meaning it leads the
   merge of everything under the same ranking and cross-check as any source; otherwise it is not
   used. The other sources are merged either way, and that merge is stored beside it and kept for
   good. In that merge Spicy Lyrics is still a witness: if it and another source agree that a third

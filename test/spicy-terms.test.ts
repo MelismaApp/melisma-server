@@ -461,7 +461,51 @@ test('a checkpoint a reader held up is retried, and a restart does not forget it
     const restarted = createApp(path);
     assert.equal(onDisk().includes(WORDS[0]), false, 'starting up checkpoints, with nothing left to delete');
     restarted.store.close();
+
+    // And again, with the reader still there when it starts: the checkpoint stays owed.
+    seed(store, '3'.repeat(22), { spicyAgeMs: 29 * DAY });
+    store.checkpoint();
+    reading = reader();
+    sweepSpicyLyrics(store);
+    const blocked = createApp(path);
+    assert.ok(onDisk().includes(WORDS[0]));
+    reading.exec('ROLLBACK');
+    reading.close();
+    blocked.store.settle();
+    assert.equal(onDisk().includes(WORDS[0]), false);
+    blocked.store.close();
     store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a response a refresh replaced is scrubbed on the timer, with nothing deleted', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'spicy-terms-'));
+  const path = join(dir, 'cache.db');
+  const onDisk = () => Buffer.concat([readFileSync(path), existsSync(`${path}-wal`) ? readFileSync(`${path}-wal`) : Buffer.alloc(0)]);
+  try {
+    const app = createApp(path);
+    const key = seed(app.store, '1'.repeat(22), { spicyAgeMs: DAY });
+    app.store.checkpoint();
+
+    // A refresh: a newer answer for the same track, in place of the response and the document.
+    const newer = 'a newer answer with other words';
+    app.store.putRaw({ key, provider: 'spicylyrics', body: JSON.stringify({ Type: 'Static', Lines: [{ Text: newer }] }), contentType: 'application/json', ok: true, note: null });
+    app.store.putEntry({ ...app.store.getEntry(key)!, merged: merged({ timing: 'spicylyrics' }).replaceAll(WORDS[0], 'replaced').replaceAll(WORDS[1], 'replaced').replaceAll(WORDS[2], 'replaced') });
+    assert.ok(onDisk().includes(WORDS[0]), 'the older copy is still on disk, and nothing was deleted');
+
+    const server = start(app, { host: '127.0.0.1', port: 0, quiet: true, spicySweepMs: 20 });
+    await new Promise((resolve) => server.once('listening', resolve));
+    try {
+      const deadline = Date.now() + 2_000;
+      while (onDisk().includes(WORDS[0]) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+      for (const word of WORDS) assert.equal(onDisk().includes(word), false, word);
+      assert.ok(onDisk().includes(newer), 'the newer answer is untouched');
+    } finally {
+      server.close();
+      app.store.close();
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -789,6 +833,13 @@ test('a forced lookup that reaches nobody does not fall back on what has fallen 
     const alone = seed(app.store, 'k'.repeat(22), { spicyAgeMs: 29 * DAY });
     assert.equal((await forced('k'.repeat(22))).document, null);
     assert.equal(held(app.store, alone), null);
+
+    // In time, but from before it was kept apart, and the boot rebuild has not reached it: the
+    // cache would rebuild it before serving it, and so does this.
+    seed(app.store, 'o'.repeat(22), { legacy: true, spicyAgeMs: DAY, lrclibAgeMs: DAY });
+    const rebuilt = await forced('o'.repeat(22));
+    assert.equal(rebuilt.document?.algorithmVersion, MERGE_VERSION);
+    assert.equal(rebuilt.document?.lines.some((l) => l.romanized === WORDS[0]), false, 'not the old mix');
   } finally {
     PROVIDERS.length = 0;
     PROVIDERS.push(...original);

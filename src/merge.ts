@@ -382,8 +382,9 @@ export interface ApartResult extends MergeResult {
  * Merges with one kind of source kept out of what is kept.
  *
  * One way only. Nothing of such a source goes into another's document, so the merge of the rest
- * never holds a word of it and can be kept for good. Its own document may borrow from the rest as
- * any spine does, a translation or a reading it lacks, since that document is deleted anyway.
+ * never holds a word of it and can be kept for good. Its own document may borrow from the rest
+ * whatever any spine borrows (a translation, a reading, backing vocals, word timings for lines it
+ * has none for), since that document is deleted anyway.
  *
  * So the source is served when it is the best answer, which is when it leads the merge of
  * everything: the same ranking, and the same cross-check that takes the clock off the wrong

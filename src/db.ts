@@ -1607,6 +1607,16 @@ export class Store {
     if (this.scrubOwed && this.checkpoint()) this.scrubOwed = false;
   }
 
+  /**
+   * Checkpoints whether or not anything was deleted here, and owes one if a reader held it up.
+   * For what no deletion announces: a row a newer answer replaced, whose old page is in the log
+   * all the same, and whatever a process that exited before its own checkpoint left there.
+   */
+  scrub(): void {
+    this.scrubOwed = true;
+    this.settle();
+  }
+
   // ---- what each source said ---------------------------------------------
 
   /**
