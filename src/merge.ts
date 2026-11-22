@@ -89,6 +89,23 @@ export interface MergeResult {
 }
 
 export function merge(candidates: Candidate[], options: MergeOptions = {}): MergeResult {
+  const { summaries, trusted } = judge(candidates, options);
+  // A witness has said what it had to say, and is not part of what is built.
+  const lending = options.witness ? trusted.filter((c) => !options.witness!(c.provider)) : trusted;
+  return build(lending, summaries, options);
+}
+
+/**
+ * What each candidate is worth before anything is built from them: its claimed tier checked against
+ * its timings, one copy kept per origin, and the cross-check of each against the others.
+ *
+ * Apart from `build` because it is most of the cost, every pair of documents being aligned, and
+ * `mergeApart` builds twice from one judgement.
+ */
+function judge(
+  candidates: Candidate[],
+  options: MergeOptions,
+): { summaries: CandidateSummary[]; trusted: Candidate[] } {
   const summaries: CandidateSummary[] = [];
   const usable: Candidate[] = [];
 
@@ -135,7 +152,7 @@ export function merge(candidates: Candidate[], options: MergeOptions = {}): Merg
     }
   }
 
-  if (usable.length === 0) return { document: null, summaries };
+  if (usable.length === 0) return { summaries, trusted: [] };
 
   // What the sources make of each other. Nothing inside one document can tell a perfect transcription
   // of the wrong song from a perfect transcription of this one; four answers to the same question can.
@@ -173,8 +190,11 @@ export function merge(candidates: Candidate[], options: MergeOptions = {}): Merg
     trusted.push(candidate);
   }
 
-  // A witness has said what it had to say above, and is not part of what is built below.
-  const lending = options.witness ? trusted.filter((c) => !options.witness!(c.provider)) : trusted;
+  return { summaries, trusted };
+}
+
+/** The document: one candidate's timing, and what the others can lend it. Notes what it decides on `summaries`. */
+function build(lending: Candidate[], summaries: CandidateSummary[], options: MergeOptions): MergeResult {
   if (lending.length === 0) return { document: null, summaries };
 
   const ranked = rankForSpine(lending, summaries);
@@ -397,21 +417,29 @@ export function mergeApart(
   options: MergeOptions,
   apart: (provider: string) => boolean,
 ): ApartResult {
-  const own = candidates.filter((candidate) => apart(candidate.provider));
-  if (own.length === 0) return { ...merge(candidates, options), fallback: null };
+  if (!candidates.some((candidate) => apart(candidate.provider))) {
+    return { ...merge(candidates, options), fallback: null };
+  }
 
-  const rest = merge(candidates, { ...options, witness: apart });
+  // Judged once, all together, and built from twice at most: the cross-check is most of the cost
+  // of a merge, and doing it per document made rebuilding a library take twice as long.
+  const judged = judge(candidates, options);
+  const copy = () => judged.summaries.map((summary) => ({ ...summary }));
+
+  const rest = build(judged.trusted.filter((candidate) => !apart(candidate.provider)), copy(), options);
   const summaries = rest.summaries.map((summary) =>
     apart(summary.provider) && !summary.note && !summary.rejected
       ? { ...summary, note: 'heard, and never borrowed from' }
       : summary,
   );
   const others = rest.document ? { ...rest.document, candidates: summaries } : null;
-  const together = merge(candidates, options);
 
-  // It leads, so the merge of everything is its document with what the rest could lend.
-  if (together.document && apart(together.document.provenance.timing)) {
-    return { ...together, fallback: others };
+  // It leads, so the merge of everything is its document with what the rest could lend. Ranked
+  // first, which costs nothing, so the second document is only built when it is the one served.
+  const leader = rankForSpine(judged.trusted, copy())[0];
+  if (leader && apart(leader.provider)) {
+    const together = build(judged.trusted, copy(), options);
+    if (together.document) return { ...together, fallback: others };
   }
 
   // It does not, and the merge of everything may have borrowed from it: the document is the

@@ -154,6 +154,9 @@ function plainTextDocument(body: string): LyricsDocument | null {
  */
 const RETRY_UNREACHABLE_MS = 6 * 3_600_000;
 
+/** How long the boot rebuild stands aside between two entries. See `remergeAll`. */
+const REBUILD_BREATH_MS = 2;
+
 /**
  * The merge, with Spicy Lyrics apart from the rest: it may lead and borrow, and nothing borrows
  * from it (`mergeApart`). A document it leads is marked with when it has to be deleted.
@@ -1140,7 +1143,7 @@ export class Resolver {
    * Recomputes every entry the current algorithm has not seen. Network-free, and deliberately not
    * instant.
    *
-   * It yields the event loop every few entries because it is slower than it looks: 386 entries took 68
+   * It yields the event loop after every entry because it is slower than it looks: 386 entries took 68
    * seconds on the real archive, most of it the pairwise alignment the cross-check needs. Run straight
    * through, that is 68 seconds during which nothing is answered — including the proxy's health check,
    * which polls every three seconds and would conclude the container is broken and fail the deploy.
@@ -1150,10 +1153,15 @@ export class Resolver {
   async remergeAll(): Promise<{ attempted: number; rebuilt: number; left: number }> {
     const keys = this.store.keysBelowVersion(MERGE_VERSION);
     let rebuilt = 0;
-    for (const [index, key] of keys.entries()) {
+    for (const key of keys) {
       if (this.remerge(key)) rebuilt++;
-      // Often enough that a health check never waits more than a few entries for a turn.
-      if (index % 5 === 4) await new Promise((resolve) => setImmediate(resolve));
+      // After every entry, so a health check never waits longer than one merge for a turn. It was
+      // every five, which held while a merge took a fifth of a second; with more sources per track
+      // five of them outlasted the proxy's timeout, and a deploy that bumped the version failed.
+      //
+      // A couple of milliseconds rather than a bare turn: a request needs several (the connection
+      // accepted, then read, then answered), and one turn per merge made it wait out as many merges.
+      await new Promise((resolve) => setTimeout(resolve, REBUILD_BREATH_MS));
     }
     // A miss with nothing archived has nothing to re-merge from, so it stays below the version until a
     // re-lookup rewrites it.
