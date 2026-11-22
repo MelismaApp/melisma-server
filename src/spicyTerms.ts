@@ -1,11 +1,15 @@
 /**
  * Spicy Lyrics' terms, where they bind what the server keeps and what it hands out.
  *
- * Its lyrics are not archived. A response is held for at most twenty-eight days from the moment
- * it was fetched, then deleted, and every merged document with a part from it is deleted with it;
- * the next lookup asks afresh. That happens on a timer and at boot, not when a track is looked up,
- * so a song nobody plays again is deleted all the same. Twenty-eight rather than the thirty the
- * terms give, so the hour between sweeps never crosses it.
+ * Its lyrics are not archived, and so are never merged into another source's: its document is
+ * served when it is the best answer, borrowing what it lacks from the others, and it is not used
+ * otherwise, while the other sources are merged and kept as they always were (`mergeApart`). A
+ * response is held for at most twenty-eight
+ * days from the moment it was fetched, then deleted with the document made from it; the merge of
+ * the other sources is served from then on, and the source is asked again the next time the track
+ * is. That happens on a timer and at boot, not when a track is looked up, so a song nobody plays
+ * again is deleted all the same. Twenty-eight rather than the thirty the terms give, so the hour
+ * between sweeps never crosses it.
  *
  * They are served to the app, in its envelope, and in no other shape: not as a file, not as the
  * structured document, not as the response as it arrived, and not into a backup.
@@ -27,7 +31,10 @@ export function isSpicyLyrics(provider: string): boolean {
   return IDS.includes(provider);
 }
 
-/** Whether any part of a merged document came through Spicy Lyrics. */
+/**
+ * Whether any part of a merged document came through Spicy Lyrics. The timing or nothing, for one
+ * made since nothing is borrowed from it; any part still counts, for one made before.
+ */
 export function fromSpicyLyrics(document: { provenance: Provenance }): boolean {
   return parts(document.provenance).length > 0;
 }
@@ -70,6 +77,7 @@ export function sweepSpicyLyrics(store: Store, now = Date.now(), key?: string): 
   for (const entry of store.entriesMentioning(IDS[0], key)) {
     if (expired(store, entry.key, entry.merged, now)) {
       store.dropMerged(entry.key);
+      for (const id of IDS) store.forgetAttempt(entry.key, id);
       documents++;
     }
   }

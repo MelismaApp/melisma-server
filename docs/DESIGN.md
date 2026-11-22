@@ -53,9 +53,11 @@ produced it. Every provider's raw body is archived next to the merged result, so
 is a local recompute over data already on disk rather than thousands of fresh requests to services
 doing this for free. Bump `MERGE_VERSION` and everything is rebuilt on the next boot, offline.
 
-Spicy Lyrics is the exception, because its terms do not allow its lyrics to be archived: its
-response is deleted twenty-eight days after it was fetched, with every merged document built on it,
-and the track is asked for again on its next play. `src/spicyTerms.ts` is that rule.
+Spicy Lyrics is the exception, because its terms do not allow its lyrics to be archived. So
+nothing is ever borrowed from it: its document is served when it is the best answer, borrowing what
+it lacks from the others, and the merge of the other sources is built and kept beside it regardless. Its response and its document are deleted
+twenty-eight days after the fetch, the kept merge is served from then on, and it is asked again on
+the track's next play. `src/spicyTerms.ts` is that rule, and `mergeApart` in `src/merge.ts`.
 
 It is also good manners. LRCLIB asks people not to hammer it, and the AMLL endpoint is one
 volunteer's server. A cache turns one query per track *ever* into the steady state.

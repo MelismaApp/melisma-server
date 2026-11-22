@@ -62,8 +62,8 @@ is the whole job.
 `key`, `cache` and `ms` are not part of the contract; they are there for whoever is watching
 what the server is doing. `isrc` is the recording, when known (see player ids below).
 
-When any part of the answer came through Spicy Lyrics, four more fields carry what its terms
-bind. Three are its attribution, wherever the words are shown and the app renders: `credits`, a list
+When the answer is Spicy Lyrics' (its timing and words, with at most a translation or reading
+borrowed from another source), four more fields carry what its terms bind. Three are its attribution, wherever the words are shown and the app renders: `credits`, a list
 of `{text, url}` naming the people behind a community sync (`Made by …`, `Uploaded by …`, or one
 `Made and uploaded by …`; empty for Apple's or Spotify's file served through it), `creditRequired:
 true`, and `sourceUrl: "https://spicylyrics.org"`. `providerName` then names the origin: `Spicy
@@ -90,7 +90,7 @@ Two other formats are available to anything that asks, and the app never does:
 | `format=ttml` | the bare TTML file, `application/ttml+xml` |
 | `format=json` | `{key, source, ms, document}` — the structured model |
 
-Neither exists for an answer with any part from Spicy Lyrics: both are `403`, for every key, and
+Neither exists for an answer that is Spicy Lyrics': both are `403`, for every key, and
 only the envelope is served. See [its section](#spicy-lyrics-and-what-its-terms-bind).
 
 `force=1` ignores the cache; `cacheOnly=1` answers only if it is already cached.
@@ -336,17 +336,25 @@ any route, the Reveal button included. Their terms, and how the server keeps the
   setting lets a lookup through without one. `isConfigured` says so, and the Sources tab shows it.
 - **Attribution wherever shown.** The envelope fields above, from the answer's `source` and
   `UploadAttribution`, kept beside the response and deleted with it.
+- **Never merged into what is kept.** Lyrics that may not be kept cannot be mixed into lyrics
+  that are, so nothing of Spicy Lyrics ever goes into another source's document. The other way is
+  harmless: its own document may borrow a translation or reading it lacks from the others, since
+  that document is deleted anyway. It is served when it is the best answer, meaning it leads the
+  merge of everything under the same ranking and cross-check as any source; otherwise it is not
+  used. The other sources are merged either way, and that merge is stored beside it and kept for
+  good.
 - **Not archived.** The archive this server keeps of every other source does not include Spicy
-  Lyrics. Its response is held for twenty-eight days from the fetch, so a merge can be rebuilt in
-  that time, and is then deleted, together with every merged document that has any part from it.
-  The deletion runs at boot and every hour, not on lookup, so a track nobody plays again is deleted
-  like any other; a read checks too, for the hour between sweeps. The next lookup asks afresh.
-  Twenty-eight days rather than their thirty, so that hour never crosses it. Deleted rows are
+  Lyrics. Its response is held for twenty-eight days from the fetch, so its document can be rebuilt
+  in that time, and is then deleted together with that document. The merge of the other sources is
+  served from then on, and Spicy Lyrics is asked again the next time the track is; a track only it
+  answered has nothing cached until then. The deletion runs at boot and every hour, not on lookup,
+  so a track nobody plays again is deleted like any other; a read checks too, for the hour between
+  sweeps. Twenty-eight days rather than their thirty, so that hour never crosses it. Deleted rows are
   overwritten in the database file (`secure_delete`), a response withdrawn as the wrong recording is
   deleted rather than kept marked, and `make backup` leaves Spicy Lyrics' lyrics out of the copy.
   The envelope's `expiresAt` tells the app the same moment.
-- **No files, no documents, no raw responses.** Lyrics with any part from it leave the server in
-  the app's envelope and no other way, whoever holds the key:
+- **No files, no documents, no raw responses.** Its lyrics leave the server in the app's envelope
+  and no other way, whoever holds the key:
   - `GET /v1/lyrics` with `format=ttml` or `format=json` is `403`.
   - `GET /admin/api/raw` is `403` for its response, for the admin and a user key alike. The entry
     view lists that it is held, its size and when it will be deleted, with no link to it.

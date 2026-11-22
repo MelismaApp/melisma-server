@@ -43,16 +43,18 @@ The app works well without it — this makes it better at the two things a phone
 
 ## What it does
 
-🎼 **Merges seven sources into one document.** Spicy Lyrics, Apple Music, lrc.red, AMLL, NetEase,
-Spotify and LRCLIB, all asked at once — then one is chosen to own the timing and the rest are borrowed from, a
-field at a time.
+🎼 **Asks seven sources at once and merges six into one document.** Apple Music, lrc.red, AMLL,
+NetEase, Spotify and LRCLIB: one is chosen to own the timing and the rest are borrowed from, a
+field at a time. Spicy Lyrics is kept apart: served when it is the best answer, and never mixed
+into what the server keeps.
 
 🔁 **Renews the Spotify token by itself.** The image carries a Chromium and drives it, because
 Spotify closed the endpoint that used to trade a cookie for a token. Paste one cookie, once.
 
 🗃️ **Archives every raw response.** Improving the merge is then a local recompute rather than
 thousands of fresh requests to services doing this for free. Not Spicy Lyrics' lyrics, which its
-terms do not allow to be archived: those are deleted twenty-eight days after they were fetched.
+terms do not allow to be archived: those are never merged into another source's, and are deleted
+twenty-eight days after they were fetched.
 
 🎨 **Fetches everything that is not the words.** Cover art, a colour palette, tempo, and Spotify's
 audio analysis — down the same request, so the app's now-playing screen needs no second lookup.

@@ -18,6 +18,9 @@
  * Each borrow is applied on its own and checked against the document invariants. Anything
  * that would break them is rolled back, so a bad source can leave the result no better than
  * the spine but never worse.
+ *
+ * One source is held apart from that: Spicy Lyrics, whose lyrics may not be kept. It may own the
+ * timing and borrow from the others, but nothing is ever borrowed from it. See `mergeApart`.
  */
 
 import {
@@ -37,10 +40,12 @@ import { foldTight, similarity } from './text.ts';
 import { hasWordTimings, honestKind, wordTimedLines } from './timing.ts';
 
 /** Bump when the merge changes, so stored entries can be recomputed from raw responses. */
+// 3: nothing is borrowed from a source kept apart, so every entry that had Spicy Lyrics' lyrics
+// merged into it is rebuilt: as the merge of the rest, with the document it leads beside it.
 // 2: documents are now checked against their own claimed timing tier and against each other before
 // they are ranked, so every entry merged under v1 was built without either check. Bumping this is what
 // rebuilds them — at boot, from the archived bodies, without asking any provider anything.
-export const MERGE_VERSION = 2;
+export const MERGE_VERSION = 3;
 
 export interface Candidate {
   provider: string;
@@ -352,6 +357,60 @@ export function merge(candidates: Candidate[], options: MergeOptions = {}): Merg
   };
 
   return { document, summaries };
+}
+
+// ---- a source kept apart ---------------------------------------------------
+
+export interface ApartResult extends MergeResult {
+  /**
+   * The merge of every other source, when `document` is led by the one kept apart. It is what can
+   * be kept: stored beside the served document, and served in its place once that has to be deleted.
+   */
+  fallback: MergedDocument | null;
+}
+
+/**
+ * Merges with one kind of source kept out of what is kept.
+ *
+ * One way only. Nothing of such a source goes into another's document, so the merge of the rest
+ * never holds a word of it and can be kept for good. Its own document may borrow from the rest as
+ * any spine does, a translation or a reading it lacks, since that document is deleted anyway.
+ *
+ * So the source is served when it is the best answer, which is when it leads the merge of
+ * everything: the same ranking, and the same cross-check that takes the clock off the wrong
+ * recording. Otherwise the merge of the rest is served, as if it had not answered. The rest is
+ * merged either way.
+ */
+export function mergeApart(
+  candidates: Candidate[],
+  options: MergeOptions,
+  apart: (provider: string) => boolean,
+): ApartResult {
+  const own = candidates.filter((candidate) => apart(candidate.provider));
+  if (own.length === 0) return { ...merge(candidates, options), fallback: null };
+
+  const others = merge(candidates.filter((candidate) => !apart(candidate.provider)), options);
+  const together = merge(candidates, options);
+
+  // It leads, so the merge of everything is its document with what the rest could lend.
+  if (together.document && apart(together.document.provenance.timing)) {
+    return { ...together, fallback: others.document };
+  }
+
+  // It does not, and the merge of everything may have borrowed from it. Only what was said of it
+  // there is taken; the document is the merge of the rest.
+  const passedOver = together.summaries
+    .filter((summary) => apart(summary.provider))
+    .map((summary) => ({
+      ...summary,
+      note: summary.note ?? (summary.rejected ? undefined : 'not the best answer, and never borrowed from: not used'),
+    }));
+  const summaries = [...others.summaries, ...passedOver];
+  return {
+    document: others.document ? { ...others.document, candidates: summaries } : null,
+    summaries,
+    fallback: null,
+  };
 }
 
 // ---- spine selection ------------------------------------------------------

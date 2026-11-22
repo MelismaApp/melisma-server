@@ -33,6 +33,11 @@ export interface CacheEntry {
   isrc: string | null;
   /** Null when every source came back empty — a cached "no lyrics exist". */
   merged: string | null;
+  /**
+   * The merge of the other sources, when `merged` is Spicy Lyrics' own document: kept for good,
+   * and put in its place when that one is deleted. Null otherwise. See `spicyTerms.ts`.
+   */
+  fallback: string | null;
   mergeVersion: number;
   createdAt: number;
   updatedAt: number;
@@ -533,6 +538,13 @@ export class Store {
     } catch {
       // Already there.
     }
+
+    // The merge of the other sources, beside a document that is Spicy Lyrics' own. See `CacheEntry`.
+    try {
+      this.db.exec('ALTER TABLE entries ADD COLUMN fallback TEXT');
+    } catch {
+      // Already there.
+    }
   }
 
   // ---- extras ------------------------------------------------------------
@@ -834,14 +846,19 @@ export class Store {
     return out;
   }
 
-  putEntry(entry: Omit<CacheEntry, 'createdAt' | 'hits' | 'lastHitAt' | 'updatedAt'> & { updatedAt?: number }): void {
+  putEntry(
+    entry: Omit<CacheEntry, 'createdAt' | 'hits' | 'lastHitAt' | 'updatedAt' | 'fallback'> & {
+      updatedAt?: number;
+      fallback?: string | null;
+    },
+  ): void {
     const now = entry.updatedAt ?? Date.now();
     this.db
       .prepare(
         `INSERT INTO entries
-           (key, title, artist, album, duration_ms, spotify_id, isrc, merged, merge_version,
+           (key, title, artist, album, duration_ms, spotify_id, isrc, merged, fallback, merge_version,
             created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(key) DO UPDATE SET
            title = excluded.title,
            artist = excluded.artist,
@@ -850,6 +867,7 @@ export class Store {
            spotify_id = COALESCE(excluded.spotify_id, entries.spotify_id),
            isrc = COALESCE(excluded.isrc, entries.isrc),
            merged = excluded.merged,
+           fallback = excluded.fallback,
            merge_version = excluded.merge_version,
            updated_at = excluded.updated_at`,
       )
@@ -862,6 +880,7 @@ export class Store {
         entry.spotifyId,
         entry.isrc,
         entry.merged,
+        entry.fallback ?? null,
         entry.mergeVersion,
         now,
         now,
@@ -1526,13 +1545,18 @@ export class Store {
     this.db.prepare('DELETE FROM raw WHERE key = ? AND provider = ?').run(key, provider);
   }
 
-  /** Deletes the responses of `providers` fetched at or before `cutoff`; for one track with `key`. */
+  /**
+   * Deletes the responses of `providers` fetched at or before `cutoff`; for one track with `key`.
+   * And the record of having asked, so the source is asked again the next time the track is.
+   */
   deleteRawBefore(providers: string[], cutoff: number, key?: string): number {
     const marks = providers.map(() => '?').join(', ');
-    const result = this.db
-      .prepare(`DELETE FROM raw WHERE provider IN (${marks}) AND fetched_at <= ?${key ? ' AND key = ?' : ''}`)
-      .run(...providers, cutoff, ...(key ? [key] : []));
-    return Number(result.changes);
+    const which = `provider IN (${marks}) AND fetched_at <= ?${key ? ' AND key = ?' : ''}`;
+    const args = [...providers, cutoff, ...(key ? [key] : [])];
+    this.db
+      .prepare(`DELETE FROM attempts WHERE (key, provider) IN (SELECT key, provider FROM raw WHERE ${which})`)
+      .run(...args);
+    return Number(this.db.prepare(`DELETE FROM raw WHERE ${which}`).run(...args).changes);
   }
 
   /** Merged documents whose JSON mentions `text`, for the caller to read and judge. */
@@ -1543,11 +1567,21 @@ export class Store {
   }
 
   /**
-   * Deletes a track's merged document and nothing else, so the next lookup asks every source again.
-   * Not blanked: an empty document is a cached "no lyrics exist", which would be served as a miss.
+   * Takes a track's merged document away. The merge of the other sources, kept beside it, is served
+   * from then on; with none, the entry is deleted and the next lookup asks every source again. Not
+   * blanked: an empty document is a cached "no lyrics exist", which would be served as a miss.
    */
-  dropMerged(key: string): void {
+  dropMerged(key: string): 'fallback' | 'deleted' {
+    const restored = this.db
+      .prepare('UPDATE entries SET merged = fallback, fallback = NULL WHERE key = ? AND fallback IS NOT NULL')
+      .run(key);
+    if (Number(restored.changes) > 0) return 'fallback';
     this.db.prepare('DELETE FROM entries WHERE key = ?').run(key);
+    return 'deleted';
+  }
+
+  forgetAttempt(key: string, provider: string): void {
+    this.db.prepare('DELETE FROM attempts WHERE key = ? AND provider = ?').run(key, provider);
   }
 
   /** Folds the write-ahead log into the file and empties it, so what was deleted is not left in it. */
@@ -1778,6 +1812,7 @@ function toEntry(row: Record<string, unknown>): CacheEntry {
     spotifyId: (row.spotify_id as string | null) ?? null,
     isrc: (row.isrc as string | null) ?? null,
     merged: (row.merged as string | null) ?? null,
+    fallback: (row.fallback as string | null) ?? null,
     mergeVersion: row.merge_version as number,
     createdAt: row.created_at as number,
     updatedAt: row.updated_at as number,

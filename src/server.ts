@@ -573,7 +573,7 @@ async function handle(app: App, request: IncomingMessage, response: ServerRespon
         key,
         asked,
         language: languageOf(app.store, key),
-        entry: entry ? { ...entry, merged: undefined } : null,
+        entry: entry ? { ...entry, merged: undefined, fallback: undefined } : null,
         merged: withoutSpicyWords(parseMerged(entry?.merged)),
         extras,
         raw: app.store.getRaw(key).map((raw) => ({

@@ -12,14 +12,14 @@
  *   community database tomorrow. Two days, against thirty for a found document.
  */
 
-import { MERGE_VERSION, merge, type Candidate, type MergeResult } from './merge.ts';
+import { MERGE_VERSION, mergeApart, type Candidate, type MergeResult } from './merge.ts';
 import { PACED_MARKER } from './http.ts';
 import { activeProviders, providerById, readerFor, type Provider } from './providers/index.ts';
 import { cacheKey, type TrackQuery } from './match.ts';
 import { redact, sleep } from './http.ts';
 import type { Config, Settings } from './config.ts';
 import type { Store } from './db.ts';
-import { deleteExpiredRaw, sweepSpicyLyrics, withdrawRaw } from './spicyTerms.ts';
+import { deleteExpiredRaw, isSpicyLyrics, sweepSpicyLyrics, withdrawRaw } from './spicyTerms.ts';
 import { document, line, type LyricsDocument, type MergedDocument } from './model.ts';
 import { parseTtml } from './format/ttml.ts';
 import { parseLrc } from './format/lrc.ts';
@@ -797,13 +797,15 @@ export class Resolver {
    * Answers from what is already stored, recomputing the merge if the algorithm has moved on.
    */
   private fromCache(key: string, config: Config): Omit<Resolution, 'ms'> | null {
-    const entry = this.store.getEntry(key);
+    let entry = this.store.getEntry(key);
     if (!entry) return null;
 
     // Spicy Lyrics' terms: what came through it is deleted at twenty-eight days. The timer does
-    // that; this is for the hour it may not have run yet. Nothing cached is the answer then.
+    // that; this is for the hour it may not have run yet. What is left is what is cached: the
+    // merge of the other sources, or nothing.
     if (entry.merged?.includes('spicylyrics') && sweepSpicyLyrics(this.store, Date.now(), key).documents > 0) {
-      return null;
+      entry = this.store.getEntry(key);
+      if (!entry) return null;
     }
 
     const age = Date.now() - entry.updatedAt;
@@ -981,10 +983,13 @@ export class Resolver {
       return { document: null, key, source: 'absent', candidates: [], ms };
     }
 
-    const result = merge(candidates, {
-      durationMs: track.durationMs,
-      preferredTranslationLang: config.translationLang,
-    });
+    // Spicy Lyrics apart from the rest: it may lead and borrow, and nothing borrows from it. See
+    // `mergeApart`.
+    const result = mergeApart(
+      candidates,
+      { durationMs: track.durationMs, preferredTranslationLang: config.translationLang },
+      isSpicyLyrics,
+    );
 
     this.store.putEntry({
       key,
@@ -995,6 +1000,7 @@ export class Resolver {
       spotifyId: track.spotifyId ?? null,
       isrc: track.isrc ?? null,
       merged: result.document ? JSON.stringify(result.document) : null,
+      fallback: result.fallback ? JSON.stringify(result.fallback) : null,
       mergeVersion: MERGE_VERSION,
     });
 
@@ -1062,10 +1068,11 @@ export class Resolver {
     const result =
       candidates.length === 0
         ? null
-        : merge(candidates, {
-            durationMs: entry?.durationMs ?? 0,
-            preferredTranslationLang: config.translationLang,
-          });
+        : mergeApart(
+            candidates,
+            { durationMs: entry?.durationMs ?? 0, preferredTranslationLang: config.translationLang },
+            isSpicyLyrics,
+          );
 
     if (!result?.document) {
       // Nothing usable left — every archived body either fails to parse now or was judged the wrong
@@ -1104,6 +1111,7 @@ export class Resolver {
       spotifyId: entry?.spotifyId ?? null,
       isrc: entry?.isrc ?? null,
       merged: JSON.stringify(result.document),
+      fallback: result.fallback ? JSON.stringify(result.fallback) : null,
       mergeVersion: MERGE_VERSION,
     });
 

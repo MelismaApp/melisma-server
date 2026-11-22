@@ -9,16 +9,17 @@ import { fileURLToPath } from 'node:url';
 
 import { Store } from '../src/db.ts';
 import { parseLrc } from '../src/format/lrc.ts';
-import { MERGE_VERSION } from '../src/merge.ts';
-import type { MergedDocument } from '../src/model.ts';
+import { MERGE_VERSION, mergeApart, type Candidate } from '../src/merge.ts';
+import { document, line, type LyricLine, type MergedDocument } from '../src/model.ts';
 import { toDocument, type SpicyBody } from '../src/providers/spicylyrics.ts';
 import { createApp, start, type App } from '../src/server.ts';
-import { SPICY_KEEP_MS, stripSpicyLyrics, sweepSpicyLyrics } from '../src/spicyTerms.ts';
+import { isSpicyLyrics, SPICY_KEEP_MS, stripSpicyLyrics, sweepSpicyLyrics } from '../src/spicyTerms.ts';
 
 /**
  * What Spicy Lyrics' terms forbid, held to: its lyrics are not archived (deleted at twenty-eight
- * days whether or not anybody asks), and leave the server only in the app's envelope — not as a
- * file, a document, a raw response or a backup. Every other source keeps the behaviour it had.
+ * days whether or not anybody asks), so they are never merged into another source's; and they leave
+ * the server only in the app's envelope — not as a file, a document, a raw response or a backup.
+ * Every other source keeps the behaviour it had, and its merge is kept for good.
  */
 
 const DAY = 86_400_000;
@@ -59,6 +60,8 @@ interface Seed {
   spicyAgeMs?: number;
   /** Whether another source's response is archived beside it, and how old. */
   lrclibAgeMs?: number;
+  /** Whether the merge of the other sources is kept beside a document that is Spicy Lyrics' own. */
+  fallback?: boolean;
   mergeVersion?: number;
 }
 
@@ -68,6 +71,7 @@ function seed(store: Store, spotifyId: string, options: Seed): string {
   store.putEntry({
     key, title: 'Song', artist: 'Someone', album: '', durationMs: 20_000, spotifyId, isrc: null,
     merged: merged({ timing: options.timing ?? 'spicylyrics', ...options.provenance }),
+    fallback: options.fallback ? merged({ timing: 'lrclib' }) : null,
     mergeVersion: options.mergeVersion ?? MERGE_VERSION,
   });
   if (options.spicyAgeMs !== undefined) {
@@ -87,6 +91,117 @@ function seed(store: Store, spotifyId: string, options: Seed): string {
 
 const providersHeld = (store: Store, key: string) => store.getRaw(key).map((raw) => raw.provider).sort();
 
+// ---- never merged into what is kept ------------------------------------------
+
+const VERSES = ['one two three', 'four five six', 'seven eight nine', 'ten eleven twelve'];
+
+function verses(build: (text: string, startMs: number, endMs: number) => LyricLine): LyricLine[] {
+  return VERSES.map((text, index) => build(text, 1_000 + index * 4_000, 4_000 + index * 4_000));
+}
+
+const lineTimed = (extra: Partial<LyricLine> = {}) => (text: string, startMs: number, endMs: number) =>
+  line({ text, startMs, endMs, ...extra });
+
+const wordTimed = (extra: Partial<LyricLine> = {}) => (text: string, startMs: number, endMs: number) => {
+  const words = text.split(' ');
+  const step = (endMs - startMs) / words.length;
+  return line({
+    text, startMs, endMs, ...extra,
+    syllables: words.map((word, index) => ({
+      text: word, startMs: Math.round(startMs + index * step), endMs: Math.round(startMs + (index + 1) * step), partOfWord: false,
+    })),
+  });
+};
+
+const candidate = (provider: string, lines: LyricLine[], priority: number): Candidate => ({
+  provider, doc: document(lines), match: 1, priority,
+});
+
+const apart = (candidates: Candidate[]) => mergeApart(candidates, { durationMs: 20_000 }, isSpicyLyrics);
+
+/** Every source named anywhere in a document's provenance. */
+function sources(document_: MergedDocument): string[] {
+  const { provenance } = document_;
+  return [...new Set([
+    provenance.timing, ...provenance.syllables, provenance.translation, provenance.romanization,
+    provenance.background, ...provenance.songWriters,
+  ].filter((id): id is string => Boolean(id)))];
+}
+
+test('when it is the best answer it is served, borrowing from the others, and they are merged and kept beside it', () => {
+  const result = apart([
+    candidate('spicylyrics', verses(wordTimed()), 0),
+    // Things it lacks, which a spine borrows: a translation, and a reading.
+    candidate('netease', verses(lineTimed({ translated: 'a translation', romanized: 'a reading' })), 4),
+    candidate('lrclib', verses(lineTimed()), 9),
+  ]);
+
+  assert.equal(result.document!.provenance.timing, 'spicylyrics');
+  assert.equal(result.document!.kind, 'syllable');
+  assert.deepEqual(
+    [result.document!.provenance.translation, result.document!.provenance.romanization],
+    ['netease', 'netease'],
+  );
+  assert.ok(result.document!.lines.every((l) => l.translated === 'a translation' && l.romanized === 'a reading'));
+
+  assert.ok(result.fallback, 'the others are merged all the same');
+  assert.equal(sources(result.fallback!).includes('spicylyrics'), false);
+  assert.equal(result.fallback!.kind, 'line');
+  assert.ok(result.fallback!.lines.every((l) => l.syllables.length === 0), 'and none of its timings are in theirs');
+  assert.ok(result.fallback!.lines.every((l) => l.translated === 'a translation'));
+  // Still listed as having answered, for whoever asks why a source won.
+  assert.deepEqual(result.document!.candidates.map((c) => c.provider).sort(), ['lrclib', 'netease', 'spicylyrics']);
+});
+
+test('when it is not the best answer nothing is borrowed from it', () => {
+  const result = apart([
+    // Line-timed, with a translation nobody else has: the merge would have taken it.
+    candidate('spicylyrics', verses(lineTimed({ translated: 'only here' })), 0),
+    candidate('apple', verses(wordTimed()), 1),
+  ]);
+
+  assert.deepEqual(sources(result.document!), ['apple']);
+  assert.ok(result.document!.lines.every((l) => !l.translated));
+  assert.equal(result.fallback, null, 'the served document is already the one that can be kept');
+  const passedOver = result.document!.candidates.find((c) => c.provider === 'spicylyrics');
+  assert.match(passedOver?.note ?? '', /never borrowed from/);
+});
+
+test('alone, it is the answer and there is nothing to keep; without it, the merge is the merge', () => {
+  const only = apart([candidate('spicylyrics', verses(wordTimed()), 0)]);
+  assert.deepEqual(sources(only.document!), ['spicylyrics']);
+  assert.equal(only.fallback, null);
+
+  const none = apart([
+    candidate('apple', verses(wordTimed()), 1),
+    candidate('netease', verses(lineTimed({ translated: 'a translation' })), 4),
+  ]);
+  assert.deepEqual(sources(none.document!).sort(), ['apple', 'netease']);
+  assert.equal(none.fallback, null);
+});
+
+test('judged the wrong recording beside the others, it is not the best answer', () => {
+  // Three sources agree with each other; its clock drifts further from theirs with every line,
+  // and it is the only word-timed one, so on tier alone it would lead.
+  const adrift = verses(wordTimed()).map((l, index) => ({
+    ...l, startMs: l.startMs + index * 5_000, endMs: l.endMs + index * 5_000,
+    syllables: l.syllables.map((s) => ({ ...s, startMs: s.startMs + index * 5_000, endMs: s.endMs + index * 5_000 })),
+  }));
+  assert.deepEqual(sources(apart([candidate('spicylyrics', adrift, 0)]).document!), ['spicylyrics'], 'alone, it would be served');
+  const result = mergeApart(
+    [
+      candidate('spicylyrics', adrift, 0),
+      candidate('apple', verses(lineTimed()), 1),
+      candidate('netease', verses(lineTimed()), 4),
+      candidate('lrclib', verses(lineTimed()), 9),
+    ],
+    { durationMs: 60_000 },
+    isSpicyLyrics,
+  );
+  assert.equal(sources(result.document!).includes('spicylyrics'), false);
+  assert.equal(result.fallback, null);
+});
+
 // ---- not archived -----------------------------------------------------------
 
 test('the sweep deletes what is past twenty-eight days and nothing else', () => {
@@ -99,7 +214,20 @@ test('the sweep deletes what is past twenty-eight days and nothing else', () => 
   // A part, with the response gone: nothing says the words are in time.
   const orphan = seed(store, '5'.repeat(22), { timing: 'lrclib', provenance: { translation: 'spicylyrics' } });
 
-  assert.deepEqual(sweepSpicyLyrics(store), { raw: 2, documents: 2 });
+  // Its own document, with the merge of the others kept beside it.
+  const backed = seed(store, '6'.repeat(22), { spicyAgeMs: 29 * DAY, lrclibAgeMs: 29 * DAY, fallback: true });
+  store.recordAttempt(backed, 'spicylyrics', 'lyrics');
+  store.recordAttempt(backed, 'lrclib', 'lyrics');
+  for (const key of [unused, orphan]) store.recordAttempt(key, 'spicylyrics', 'lyrics');
+
+  assert.deepEqual(sweepSpicyLyrics(store), { raw: 3, documents: 3 });
+
+  const after = store.getEntry(backed)!;
+  assert.ok(after.merged?.includes(OTHER_WORDS), 'the merge of the others is what is cached now');
+  assert.equal(WORDS.some((word) => after.merged!.includes(word)), false);
+  assert.equal(after.fallback, null);
+  assert.deepEqual(providersHeld(store, backed), ['lrclib']);
+  assert.deepEqual([...store.attemptsFor(backed).keys()], ['lrclib'], 'so it is asked again on the next play');
 
   assert.equal(store.getEntry(old), null);
   assert.deepEqual(providersHeld(store, old), ['lrclib'], "another source's archive is untouched");
@@ -108,7 +236,9 @@ test('the sweep deletes what is past twenty-eight days and nothing else', () => 
   assert.ok(store.getEntry(other), 'an old document from another source stays');
   assert.ok(store.getEntry(unused), 'a document with no part from it stays');
   assert.deepEqual(providersHeld(store, unused), ['lrclib']);
+  assert.equal(store.attemptsFor(unused).has('spicylyrics'), false, 'a deleted response is asked for again');
   assert.equal(store.getEntry(orphan), null);
+  assert.equal(store.attemptsFor(orphan).has('spicylyrics'), false);
 
   assert.deepEqual(sweepSpicyLyrics(store), { raw: 0, documents: 0 });
   store.close();
@@ -376,6 +506,15 @@ test('a read between sweeps deletes what has fallen due instead of serving it', 
   assert.equal(app.store.getEntry(key), null);
   assert.deepEqual(providersHeld(app.store, key), ['lrclib']);
 
+  // With the merge of the others kept beside it, that is served instead.
+  const backed = seed(app.store, 'f'.repeat(22), { spicyAgeMs: 28 * DAY + 1_000, lrclibAgeMs: DAY, fallback: true });
+  const fallen = await withKey(adminKey, `/v1/lyrics?${lookup('f'.repeat(22))}`);
+  assert.equal(fallen.status, 200);
+  const text = await fallen.text();
+  assert.ok(text.includes(OTHER_WORDS));
+  assert.equal(hasWords(text), false);
+  assert.deepEqual(providersHeld(app.store, backed), ['lrclib']);
+
   // Whatever the refresh setting, and without it touching any other source.
   app.settings.update({ 'cache.refreshDays': '90' });
   try {
@@ -384,6 +523,34 @@ test('a read between sweeps deletes what has fallen due instead of serving it', 
   } finally {
     app.settings.update({ 'cache.refreshDays': null });
   }
+});
+
+test('a rebuild keeps it apart: its document served, the others merged beside it and kept after', async () => {
+  const key = seed(app.store, 'e'.repeat(22), {
+    timing: 'lrclib', spicyAgeMs: DAY, lrclibAgeMs: DAY, mergeVersion: MERGE_VERSION - 1,
+  });
+  const first = await withKey(adminKey, `/v1/lyrics?${lookup('e'.repeat(22))}`);
+  assert.equal(first.headers.get('x-cache'), 'remerge');
+  const served = ((await first.json()) as { data: Record<string, unknown> }).data;
+  assert.equal(served.source, 'spicylyrics');
+  assert.ok(hasWords(String(served.lyrics)));
+
+  const stored = app.store.getEntry(key)!;
+  assert.ok(stored.fallback?.includes(OTHER_WORDS));
+  assert.equal(hasWords(stored.fallback!), false, 'and nothing of it in what is kept');
+
+  // Twenty-eight days on, with nobody having asked in between.
+  app.store.putRaw({ ...app.store.getRaw(key).find((raw) => raw.provider === 'spicylyrics')!, fetchedAt: Date.now() - 29 * DAY });
+  assert.deepEqual(sweepSpicyLyrics(app.store, Date.now(), key), { raw: 1, documents: 1 });
+
+  const later = await withKey(adminKey, `/v1/lyrics?${lookup('e'.repeat(22))}`);
+  assert.equal(later.status, 200, 'the track still has lyrics');
+  const kept = ((await later.json()) as { data: Record<string, unknown> }).data;
+  assert.equal(kept.source, 'lrclib');
+  assert.ok(String(kept.lyrics).includes(OTHER_WORDS));
+  assert.equal(hasWords(String(kept.lyrics)), false);
+  assert.equal('expiresAt' in kept, false);
+  assert.equal('creditRequired' in kept, false);
 });
 
 test('a rebuild never uses a response that is past its time', async () => {
