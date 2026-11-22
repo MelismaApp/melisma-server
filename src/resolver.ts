@@ -960,7 +960,13 @@ export class Resolver {
     // and on a stale refresh it would replace a document that was perfectly good. An outage
     // leaves the cache exactly as it was, and serves whatever was already there.
     if (candidates.length === 0 && unreachable.length > 0) {
-      const existing = this.store.getEntry(key);
+      // Not Spicy Lyrics' lyrics past their time, though: a forced lookup never went through the
+      // cache, where that is checked. What is left is the merge of the others, or one to rebuild.
+      sweepSpicyLyrics(this.store, Date.now(), key);
+      let existing = this.store.getEntry(key);
+      if (existing && !existing.merged && existing.mergeVersion < MERGE_VERSION && this.remerge(key, config)) {
+        existing = this.store.getEntry(key);
+      }
       const ms = Math.round(performance.now() - started);
       this.store.log(
         'warn',

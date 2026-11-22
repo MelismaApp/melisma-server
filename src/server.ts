@@ -96,11 +96,14 @@ export function createApp(databasePath: string): App {
  * Spicy Lyrics' lyrics, deleted at twenty-eight days whether or not anybody asks for the track.
  * At boot and on a timer; see `spicyTerms.ts`.
  */
-function deleteExpiredSpicyLyrics(store: Store): void {
+function deleteExpiredSpicyLyrics(store: Store): number {
   const { raw, documents } = sweepSpicyLyrics(store);
-  if (raw === 0 && documents === 0) return;
-  store.checkpoint();
-  store.log('info', 'spicylyrics', `deleted at twenty-eight days: ${raw} responses, ${documents} merged documents`);
+  // Again, in case a checkpoint owed for an earlier deletion was held up by a reader.
+  store.settle();
+  if (raw > 0 || documents > 0) {
+    store.log('info', 'spicylyrics', `deleted at twenty-eight days: ${raw} responses, ${documents} merged documents`);
+  }
+  return documents;
 }
 
 export function start(
@@ -124,7 +127,8 @@ export function start(
   // Unreferenced, so it never keeps the process alive, and stopped with the server.
   const sweep = setInterval(() => {
     try {
-      deleteExpiredSpicyLyrics(app.store);
+      // A document that went with nothing kept beside it is rebuilt from what is still archived.
+      if (deleteExpiredSpicyLyrics(app.store) > 0) void app.resolver.remergeAll().catch(() => undefined);
     } catch (error) {
       app.store.log('error', 'spicylyrics', `the deletion sweep failed: ${error instanceof Error ? error.message : String(error)}`);
     }

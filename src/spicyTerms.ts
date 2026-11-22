@@ -32,22 +32,38 @@ export function isSpicyLyrics(provider: string): boolean {
 }
 
 /**
- * Whether any part of a merged document came through Spicy Lyrics. The timing or nothing, for one
- * made since nothing is borrowed from it; any part still counts, for one made before.
+ * The first merge version that borrows nothing from it. A document from before could hold its
+ * readings or translation on some lines and name another source for them, since only the first
+ * donor was recorded; so for those, having been a candidate is enough to count.
  */
-export function fromSpicyLyrics(document: { provenance: Provenance }): boolean {
-  return parts(document.provenance).length > 0;
+const KEPT_APART_SINCE = 3;
+
+/** As much of a merged document as says where it came from. */
+export interface Sourced {
+  provenance: Provenance;
+  candidates?: Array<{ provider: string }>;
+  algorithmVersion?: number;
 }
 
-function parts(provenance: Provenance): string[] {
-  return [
+/** Whether any part of a merged document came through Spicy Lyrics, or may have. */
+export function fromSpicyLyrics(document: Sourced): boolean {
+  return parts(document).length > 0;
+}
+
+function parts(document: Sourced): string[] {
+  const { provenance } = document;
+  const named = [
     provenance.timing,
     ...(provenance.syllables ?? []),
     provenance.translation,
     provenance.romanization,
     provenance.background,
     ...(provenance.songWriters ?? []),
-  ].filter((id): id is string => typeof id === 'string' && isSpicyLyrics(id));
+  ];
+  if ((document.algorithmVersion ?? 0) < KEPT_APART_SINCE) {
+    named.push(...(document.candidates ?? []).map((candidate) => candidate.provider));
+  }
+  return [...new Set(named.filter((id): id is string => typeof id === 'string' && isSpicyLyrics(id)))];
 }
 
 /**
@@ -55,8 +71,8 @@ function parts(provenance: Provenance): string[] {
  * Null for a document with none. Zero when the response is not held, since nothing then says the
  * words are in time.
  */
-export function spicyExpiry(store: Store, key: string, document: { provenance: Provenance }): number | null {
-  const named = parts(document.provenance);
+export function spicyExpiry(store: Store, key: string, document: Sourced): number | null {
+  const named = parts(document);
   if (named.length === 0) return null;
   const held = store.getRaw(key);
   let oldest = Infinity;
@@ -71,6 +87,9 @@ export function spicyExpiry(store: Store, key: string, document: { provenance: P
 /**
  * Deletes what is past its time: the responses, and the merged documents built on them. For one
  * track with `key`, which is what a read does on its way to the cache; for all of them without.
+ *
+ * A document that goes leaves the merge of the other sources in its place, where one was kept, and
+ * otherwise an entry to be rebuilt from the responses still archived (see `Store.dropMerged`).
  */
 export function sweepSpicyLyrics(store: Store, now = Date.now(), key?: string): { raw: number; documents: number } {
   let documents = 0;
@@ -84,21 +103,26 @@ export function sweepSpicyLyrics(store: Store, now = Date.now(), key?: string): 
   return { raw: deleteExpiredRaw(store, now, key), documents };
 }
 
-/** Deletes the responses that are past their time, so nothing is rebuilt from one. */
+/**
+ * Deletes the responses that are past their time, so nothing is rebuilt from one. And checkpoints
+ * for whatever has been deleted so far, here and before it: every deletion path ends in this.
+ */
 export function deleteExpiredRaw(store: Store, now = Date.now(), key?: string): number {
-  return store.deleteRawBefore(IDS, now - SPICY_KEEP_MS, key);
+  const deleted = store.deleteRawBefore(IDS, now - SPICY_KEEP_MS, key);
+  store.settle();
+  return deleted;
 }
 
 function expired(store: Store, key: string, merged: string, now: number): boolean {
-  let document: { provenance?: Provenance };
+  let document: Partial<Sourced>;
   try {
-    document = JSON.parse(merged) as { provenance?: Provenance };
+    document = JSON.parse(merged) as Partial<Sourced>;
   } catch {
     // It names the source and cannot be read, so it cannot be shown to be in time.
     return true;
   }
   if (!document?.provenance) return true;
-  const expiry = spicyExpiry(store, key, { provenance: document.provenance });
+  const expiry = spicyExpiry(store, key, document as Sourced);
   return expiry !== null && expiry <= now;
 }
 
@@ -109,9 +133,11 @@ export function stripSpicyLyrics(copy: Store): { raw: number; documents: number 
 
 /**
  * Stops a source's response being merged from. For every other source it stays on disk, marked,
- * as evidence; Spicy Lyrics' is deleted, since a marked copy is still a copy.
+ * as evidence. Spicy Lyrics' is deleted, since a marked copy is still a copy, and the document
+ * built on it goes with it rather than waiting for the next sweep.
  */
 export function withdrawRaw(store: Store, key: string, provider: string, note: string): void {
-  if (isSpicyLyrics(provider)) store.deleteRaw(key, provider);
-  else store.supersedeRaw(key, provider, note);
+  if (!isSpicyLyrics(provider)) return store.supersedeRaw(key, provider, note);
+  store.deleteRaw(key, provider);
+  sweepSpicyLyrics(store, Date.now(), key);
 }

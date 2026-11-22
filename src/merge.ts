@@ -73,6 +73,11 @@ export interface MergeOptions {
    * song wins simply by being first, which is no use to an English reader.
    */
   preferredTranslationLang?: string;
+  /**
+   * Sources that are heard and then left out. They take part in the cross-check, so they can
+   * still say another source has the wrong song, and lend nothing to the document. See `mergeApart`.
+   */
+  witness?: (provider: string) => boolean;
 }
 
 export interface MergeResult {
@@ -166,9 +171,11 @@ export function merge(candidates: Candidate[], options: MergeOptions = {}): Merg
     trusted.push(candidate);
   }
 
-  if (trusted.length === 0) return { document: null, summaries };
+  // A witness has said what it had to say above, and is not part of what is built below.
+  const lending = options.witness ? trusted.filter((c) => !options.witness!(c.provider)) : trusted;
+  if (lending.length === 0) return { document: null, summaries };
 
-  const ranked = rankForSpine(trusted, summaries);
+  const ranked = rankForSpine(lending, summaries);
   const spine = ranked[0];
   if (!spine) return { document: null, summaries };
 
@@ -378,8 +385,9 @@ export interface ApartResult extends MergeResult {
  *
  * So the source is served when it is the best answer, which is when it leads the merge of
  * everything: the same ranking, and the same cross-check that takes the clock off the wrong
- * recording. Otherwise the merge of the rest is served, as if it had not answered. The rest is
- * merged either way.
+ * recording. Otherwise the merge of the rest is served. The rest is merged either way, with the
+ * source as a witness: what it says about which of them has the wrong song still counts, since
+ * agreeing with a document takes nothing from it.
  */
 export function mergeApart(
   candidates: Candidate[],
@@ -389,25 +397,24 @@ export function mergeApart(
   const own = candidates.filter((candidate) => apart(candidate.provider));
   if (own.length === 0) return { ...merge(candidates, options), fallback: null };
 
-  const others = merge(candidates.filter((candidate) => !apart(candidate.provider)), options);
+  const rest = merge(candidates, { ...options, witness: apart });
+  const summaries = rest.summaries.map((summary) =>
+    apart(summary.provider) && !summary.note && !summary.rejected
+      ? { ...summary, note: 'heard, and never borrowed from' }
+      : summary,
+  );
+  const others = rest.document ? { ...rest.document, candidates: summaries } : null;
   const together = merge(candidates, options);
 
   // It leads, so the merge of everything is its document with what the rest could lend.
   if (together.document && apart(together.document.provenance.timing)) {
-    return { ...together, fallback: others.document };
+    return { ...together, fallback: others };
   }
 
-  // It does not, and the merge of everything may have borrowed from it. Only what was said of it
-  // there is taken; the document is the merge of the rest.
-  const passedOver = together.summaries
-    .filter((summary) => apart(summary.provider))
-    .map((summary) => ({
-      ...summary,
-      note: summary.note ?? (summary.rejected ? undefined : 'not the best answer, and never borrowed from: not used'),
-    }));
-  const summaries = [...others.summaries, ...passedOver];
+  // It does not, and the merge of everything may have borrowed from it: the document is the
+  // merge of the rest.
   return {
-    document: others.document ? { ...others.document, candidates: summaries } : null,
+    document: others,
     summaries,
     fallback: null,
   };

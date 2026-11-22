@@ -342,17 +342,20 @@ any route, the Reveal button included. Their terms, and how the server keeps the
   that document is deleted anyway. It is served when it is the best answer, meaning it leads the
   merge of everything under the same ranking and cross-check as any source; otherwise it is not
   used. The other sources are merged either way, and that merge is stored beside it and kept for
-  good.
+  good. In that merge Spicy Lyrics is still a witness: if it and another source agree that a third
+  has the wrong song, the third is rejected, which takes nothing from Spicy Lyrics' words.
 - **Not archived.** The archive this server keeps of every other source does not include Spicy
   Lyrics. Its response is held for twenty-eight days from the fetch, so its document can be rebuilt
   in that time, and is then deleted together with that document. The merge of the other sources is
-  served from then on, and Spicy Lyrics is asked again the next time the track is; a track only it
-  answered has nothing cached until then. The deletion runs at boot and every hour, not on lookup,
-  so a track nobody plays again is deleted like any other; a read checks too, for the hour between
-  sweeps. Twenty-eight days rather than their thirty, so that hour never crosses it. Deleted rows are
-  overwritten in the database file (`secure_delete`), a response withdrawn as the wrong recording is
-  deleted rather than kept marked, and `make backup` leaves Spicy Lyrics' lyrics out of the copy.
-  The envelope's `expiresAt` tells the app the same moment.
+  served from then on, and Spicy Lyrics is asked again the next time the track is. Where no such
+  merge was kept (an entry from before this rule), the document is rebuilt from the other sources'
+  archived responses; a track only Spicy Lyrics answered has nothing cached until it is asked for.
+  The deletion runs at boot and every hour, not on lookup, so a track nobody plays again is deleted
+  like any other; a read checks too, for the hour between sweeps. Twenty-eight days rather than
+  their thirty, so that hour never crosses it. Deleted rows are overwritten in the database file
+  (`secure_delete`, and a checkpoint of the write-ahead log after every deletion), a response
+  withdrawn as the wrong recording is deleted rather than kept marked, and `make backup` leaves
+  Spicy Lyrics' lyrics out of the copy. The envelope's `expiresAt` tells the app the same moment.
 - **No files, no documents, no raw responses.** Its lyrics leave the server in the app's envelope
   and no other way, whoever holds the key:
   - `GET /v1/lyrics` with `format=ttml` or `format=json` is `403`.

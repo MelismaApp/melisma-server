@@ -1541,8 +1541,12 @@ export class Store {
 
   // ---- deletion, for a source whose lyrics may not be archived -----------------
 
+  /** Set by every deletion below, and cleared by the checkpoint that makes it true of the file. */
+  private scrubOwed = false;
+
   deleteRaw(key: string, provider: string): void {
     this.db.prepare('DELETE FROM raw WHERE key = ? AND provider = ?').run(key, provider);
+    this.scrubOwed = true;
   }
 
   /**
@@ -1556,7 +1560,9 @@ export class Store {
     this.db
       .prepare(`DELETE FROM attempts WHERE (key, provider) IN (SELECT key, provider FROM raw WHERE ${which})`)
       .run(...args);
-    return Number(this.db.prepare(`DELETE FROM raw WHERE ${which}`).run(...args).changes);
+    const deleted = Number(this.db.prepare(`DELETE FROM raw WHERE ${which}`).run(...args).changes);
+    if (deleted > 0) this.scrubOwed = true;
+    return deleted;
   }
 
   /** Merged documents whose JSON mentions `text`, for the caller to read and judge. */
@@ -1568,25 +1574,37 @@ export class Store {
 
   /**
    * Takes a track's merged document away. The merge of the other sources, kept beside it, is served
-   * from then on; with none, the entry is deleted and the next lookup asks every source again. Not
-   * blanked: an empty document is a cached "no lyrics exist", which would be served as a miss.
+   * from then on. With none kept, the entry stays, empty and at version zero: that is not a cached
+   * "no lyrics exist" but a document to rebuild, so the next read or sweep re-merges it from the
+   * responses still archived, and asks the sources again when there are none.
    */
-  dropMerged(key: string): 'fallback' | 'deleted' {
+  dropMerged(key: string): 'fallback' | 'rebuild' {
+    this.scrubOwed = true;
     const restored = this.db
       .prepare('UPDATE entries SET merged = fallback, fallback = NULL WHERE key = ? AND fallback IS NOT NULL')
       .run(key);
     if (Number(restored.changes) > 0) return 'fallback';
-    this.db.prepare('DELETE FROM entries WHERE key = ?').run(key);
-    return 'deleted';
+    this.db.prepare('UPDATE entries SET merged = NULL, merge_version = 0 WHERE key = ?').run(key);
+    return 'rebuild';
   }
 
   forgetAttempt(key: string, provider: string): void {
     this.db.prepare('DELETE FROM attempts WHERE key = ? AND provider = ?').run(key, provider);
   }
 
-  /** Folds the write-ahead log into the file and empties it, so what was deleted is not left in it. */
-  checkpoint(): void {
-    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  /**
+   * Folds the write-ahead log into the file and empties it. Overwriting a deleted row is only true
+   * of the file once this has run: until then the old page is still in the log. False when a
+   * reader held it up, which is when to try again.
+   */
+  checkpoint(): boolean {
+    const result = this.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as { busy?: number } | undefined;
+    return (result?.busy ?? 0) === 0;
+  }
+
+  /** Runs the checkpoint a deletion above has made due, and keeps it due until it goes through. */
+  settle(): void {
+    if (this.scrubOwed && this.checkpoint()) this.scrubOwed = false;
   }
 
   // ---- what each source said ---------------------------------------------
