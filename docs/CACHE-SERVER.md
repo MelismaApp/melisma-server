@@ -62,13 +62,15 @@ is the whole job.
 `key`, `cache` and `ms` are not part of the contract; they are there for whoever is watching
 what the server is doing. `isrc` is the recording, when known (see player ids below).
 
-When any part of the answer came through Spicy Lyrics, three more fields carry its attribution,
-which its terms make binding wherever the words are shown and the app renders: `credits`, a list
+When any part of the answer came through Spicy Lyrics, four more fields carry what its terms
+bind. Three are its attribution, wherever the words are shown and the app renders: `credits`, a list
 of `{text, url}` naming the people behind a community sync (`Made by …`, `Uploaded by …`, or one
 `Made and uploaded by …`; empty for Apple's or Spotify's file served through it), `creditRequired:
 true`, and `sourceUrl: "https://spicylyrics.org"`. `providerName` then names the origin: `Spicy
 Lyrics`, `Apple Music via Spicy Lyrics`, `Spotify via Spicy Lyrics`, or `Spicy Lyrics (source not
-identified)`.
+identified)`. The fourth is `expiresAt`, in epoch milliseconds: when the server fetched those
+lyrics, plus twenty-eight days. The server deletes its copy then and the app must delete its own, so
+an answer the server has held for three weeks has one week left on the phone, not a fresh month.
 
 **A document with no timing goes out as `format: "lrc"`** — plain text, one line per line —
 because TTML has no way to say "unsynced". Serialising it anyway would mean
@@ -86,7 +88,10 @@ Two other formats are available to anything that asks, and the app never does:
 |---|---|
 | *(none)* | the envelope above |
 | `format=ttml` | the bare TTML file, `application/ttml+xml` |
-| `format=json` | `{key, source, ms, document}` — the structured model, used by the admin page |
+| `format=json` | `{key, source, ms, document}` — the structured model |
+
+Neither exists for an answer with any part from Spicy Lyrics: both are `403`, for every key, and
+only the envelope is served. See [its section](#spicy-lyrics-and-what-its-terms-bind).
 
 `force=1` ignores the cache; `cacheOnly=1` answers only if it is already cached.
 
@@ -104,8 +109,8 @@ ever point at *this* server. TTML means it can point at a directory of files, a 
 `amll-ttml-api`, or something not written yet. That is worth more than the small convenience of
 the app skipping a parse it already has to be able to do anyway.
 
-The structured model is still served under `format=json`, because the admin page wants the
-provenance and the candidate list, not a serialisation.
+The structured model is still served under `format=json`, for anything that wants the provenance
+and the candidate list rather than a serialisation.
 
 ### Attribution survives the hop
 
@@ -330,10 +335,29 @@ any route, the Reveal button included. Their terms, and how the server keeps the
 - **A key on every lookup.** The source is off while **Allow the local network** is on, since that
   setting lets a lookup through without one. `isConfigured` says so, and the Sources tab shows it.
 - **Attribution wherever shown.** The envelope fields above, from the answer's `source` and
-  `UploadAttribution`, archived with the raw body as its note.
-- **Refetched within thirty days.** A cached answer that came through it is refreshed after thirty
-  days whatever `refreshDays` says. The archive is kept.
-- **No files.** The admin page offers no TTML download for words that came through it.
+  `UploadAttribution`, kept beside the response and deleted with it.
+- **Not archived.** The archive this server keeps of every other source does not include Spicy
+  Lyrics. Its response is held for twenty-eight days from the fetch, so a merge can be rebuilt in
+  that time, and is then deleted, together with every merged document that has any part from it.
+  The deletion runs at boot and every hour, not on lookup, so a track nobody plays again is deleted
+  like any other; a read checks too, for the hour between sweeps. The next lookup asks afresh.
+  Twenty-eight days rather than their thirty, so that hour never crosses it. Deleted rows are
+  overwritten in the database file (`secure_delete`), a response withdrawn as the wrong recording is
+  deleted rather than kept marked, and `make backup` leaves Spicy Lyrics' lyrics out of the copy.
+  The envelope's `expiresAt` tells the app the same moment.
+- **No files, no documents, no raw responses.** Lyrics with any part from it leave the server in
+  the app's envelope and no other way, whoever holds the key:
+  - `GET /v1/lyrics` with `format=ttml` or `format=json` is `403`.
+  - `GET /admin/api/raw` is `403` for its response, for the admin and a user key alike. The entry
+    view lists that it is held, its size and when it will be deleted, with no link to it.
+  - The admin routes that return a merged document (`/admin/api/entry`, `/admin/api/entries`,
+    `/admin/api/lookup`, `/admin/api/remerge`) return it without its lines: kind, line count and
+    provenance only. The admin page shows that in place of a preview and offers no download.
+  - `POST /v1/contribute` refuses lyrics offered in its name; the server asks under its own key.
+- **One operator, one application.** This server is run by one person for their own devices.
+  Whoever runs a copy needs their own Spicy Lyrics application and secret key; the key is never
+  returned by any route, and the server's own API key is the operator's and is not to be shared.
+  Spicy-sourced lyrics are served only to an authenticated request, only in the envelope.
 - **One key.** The server has one, so nothing fetched under another key is ever merged with it.
 - 404 is a settled miss; 401 and 403 (the key), 429 and 503 (with `Retry-After`) are "not now" and
   never cached as a miss.
@@ -369,7 +393,8 @@ endpoint, or a provider whose rate limit the server's address has hit. Archived 
 contributed translation can end up attached to timings the server found itself.
 
 Requires the API key, since it writes to the archive permanently — the local-network exception
-does not cover it.
+does not cover it. Lyrics offered as Spicy Lyrics' are refused: its terms do not allow them to be
+archived.
 
 Validated with the same reader that will re-merge it later, so a body cannot be accepted and
 then silently never used. Markup that is not TTML is refused: the realistic accident is an error

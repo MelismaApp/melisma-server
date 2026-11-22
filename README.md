@@ -51,7 +51,8 @@ field at a time.
 Spotify closed the endpoint that used to trade a cookie for a token. Paste one cookie, once.
 
 🗃️ **Archives every raw response.** Improving the merge is then a local recompute rather than
-thousands of fresh requests to services doing this for free.
+thousands of fresh requests to services doing this for free. Not Spicy Lyrics' lyrics, which its
+terms do not allow to be archived: those are deleted twenty-eight days after they were fetched.
 
 🎨 **Fetches everything that is not the words.** Cover art, a colour palette, tempo, and Spotify's
 audio analysis — down the same request, so the app's now-playing screen needs no second lookup.
@@ -217,7 +218,8 @@ stage, no lockfile to keep in step.
 > [!WARNING]
 > **Back up the volume.** `better-lyrics-data:/data` holds the cache *and* the credentials. Lose it
 > and you re-fetch every track and re-paste every token. That is what `make backup` is for. It keeps
-> the old name on purpose — renaming a volume does not move it, it creates an empty one.
+> the old name on purpose — renaming a volume does not move it, it creates an empty one. A backup
+> holds none of Spicy Lyrics' lyrics; those tracks are asked for again after a restore.
 
 > [!CAUTION]
 > **Leave `BL_ALLOW_LOCAL_NETWORK: "0"` alone.** The local-network exception exists so a phone on your
@@ -262,7 +264,8 @@ PUT  /v1/language    {spotifyId?, isrc?, title, artist, language:"nan"|"zh"|"yue
 
 A lookup returns TTML in an envelope — `{status, data:{format, lyrics, source, providerName}}` —
 which is what the app expects and any other lyrics server could produce. `format=json` gives the
-structured model with its provenance and candidate list; `format=ttml` the bare file. `X-Cache` is
+structured model with its provenance and candidate list; `format=ttml` the bare file. Both are
+refused for lyrics that came through Spicy Lyrics, which are served in the envelope only. `X-Cache` is
 `cache`, `remerge`, `network` or `absent`. A tagged song's language comes as `X-Lyrics-Language` and
 `X-Lyrics-Language-Source`; only the admin key can tag one.
 
@@ -294,7 +297,8 @@ defensible line, and that is what user keys are for: your phones, or your househ
 
 The version of this idea that *does* help other people already exists: the
 [AMLL TTML Database](https://github.com/amll-dev/amll-ttml-db) is CC0, community-made, and exactly
-this cache built in the open. `format=ttml` exists so timings from here can be contributed back to it.
+this cache built in the open. `format=ttml` exists so timings from here can be contributed back to
+it — from sources whose terms allow a file, which Spicy Lyrics' do not.
 
 If you expose it anyway, know what is at stake: the database holds your Spotify cookie and Apple
 tokens **in the clear**. The file is `chmod 600`, the server binds to `127.0.0.1` by default, the
@@ -331,8 +335,10 @@ licence changes what the sources' own terms allow. See [Sharing it](#sharing-it)
 ## Credits
 
 The sources, none of them affiliated with this:
-[Spicy Lyrics](https://spicylyrics.org) (community word syncs through its API, with a key; its
-terms bind the attribution the envelope carries),
+[Spicy Lyrics](https://spicylyrics.org) (community word syncs through its API, with your own
+application and key; its terms bind the attribution the envelope carries, and its lyrics are not
+archived, exported or downloadable here: see
+[what its terms bind](docs/CACHE-SERVER.md#spicy-lyrics-and-what-its-terms-bind)),
 [AMLL TTML Database](https://github.com/amll-dev/amll-ttml-db) (CC0, community-timed),
 [lrc.red](https://lrc.red) (Apple Music's lyrics by ISRC, no token; asks for a named User-Agent
 and a credit, both given), [LRCLIB](https://lrclib.net), NetEase Cloud Music, Spotify, Apple Music.

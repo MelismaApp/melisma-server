@@ -13,7 +13,8 @@ import { createApp, start, type App } from '../src/server.ts';
 
 /**
  * Spicy Lyrics: their JSON into the model, their ids into exact lookups, and their terms into the
- * server's behaviour — a key on every lookup, credit in the envelope, a thirty-day refresh.
+ * server's behaviour — a key on every lookup and credit in the envelope. What is deleted and what
+ * is refused is in `spicy-terms.test.ts`.
  */
 
 const SYLLABLE: SpicyBody = {
@@ -333,19 +334,6 @@ test('the envelope credits Spicy Lyrics by where its file came from, with the pe
   assert.equal(body.data.providerName, 'LRCLIB');
   assert.equal(body.data.creditRequired, undefined);
   assert.equal(body.data.sourceUrl, undefined);
-});
-
-test("what came through Spicy Lyrics is refetched within thirty days, whatever the refresh setting", async () => {
-  app.settings.update({ 'cache.refreshDays': '90' });
-  try {
-    const old = Date.now() - 31 * 86_400_000;
-    const spicy = await authed(`/v1/lyrics?${cached('5555555555555555555555', 'spicylyrics', JSON.stringify({ source: 'spicy_lyrics' }), old)}`);
-    assert.equal(spicy.status, 404, 'stale: a fresh lookup is due');
-    const other = await authed(`/v1/lyrics?${cached('6666666666666666666666', 'lrclib', null, old)}`);
-    assert.equal(other.status, 200, 'the setting still applies to everything else');
-  } finally {
-    app.settings.update({ 'cache.refreshDays': null });
-  }
 });
 
 test('the key is never shown again', async () => {

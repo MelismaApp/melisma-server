@@ -10,6 +10,10 @@
  *
  * That is also the answer to "why run a server at all" — the app already caches merged
  * results on the phone. The server is the archive.
+ *
+ * With one exception: Spicy Lyrics, whose terms do not allow its lyrics to be archived. Its
+ * responses are held for twenty-eight days at most and then deleted, along with every merged
+ * document built on them, on a timer rather than on lookup. See `spicyTerms.ts`.
  */
 
 import { DatabaseSync } from 'node:sqlite';
@@ -302,6 +306,9 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode = WAL');
     this.db.exec('PRAGMA foreign_keys = ON');
+    // A deleted row is overwritten rather than left readable in a free page: for Spicy Lyrics'
+    // lyrics, deleting is a promise about what the file holds.
+    this.db.exec('PRAGMA secure_delete = ON');
     this.migrate();
 
     if (path !== ':memory:') {
@@ -342,8 +349,8 @@ export class Store {
       CREATE INDEX IF NOT EXISTS entries_updated ON entries (updated_at DESC);
       CREATE INDEX IF NOT EXISTS entries_search  ON entries (title, artist);
 
-      -- The archive. Deliberately not unique on (key, provider) alone: a provider that
-      -- answers with several documents for one track keeps them all.
+      -- The archive, for every source but Spicy Lyrics, whose rows are deleted at twenty-eight
+      -- days (see spicyTerms.ts). One row per source per track: a newer answer replaces the older.
       CREATE TABLE IF NOT EXISTS raw (
         key          TEXT NOT NULL,
         provider     TEXT NOT NULL,
@@ -1503,11 +1510,49 @@ export class Store {
    * algorithm can revisit. But a body matched to the *wrong recording* is not differently-merged data,
    * it is wrong data, and re-merging from it would keep producing the wrong words. So it stays on disk,
    * flagged, with the reason attached, and `remerge` passes over it.
+   *
+   * Not for Spicy Lyrics, whose response is deleted instead. Call `withdrawRaw` in `spicyTerms.ts`,
+   * which chooses.
    */
   supersedeRaw(key: string, provider: string, note: string): void {
     this.db
       .prepare('UPDATE raw SET ok = 0, note = ? WHERE key = ? AND provider = ?')
       .run(note, key, provider);
+  }
+
+  // ---- deletion, for a source whose lyrics may not be archived -----------------
+
+  deleteRaw(key: string, provider: string): void {
+    this.db.prepare('DELETE FROM raw WHERE key = ? AND provider = ?').run(key, provider);
+  }
+
+  /** Deletes the responses of `providers` fetched at or before `cutoff`; for one track with `key`. */
+  deleteRawBefore(providers: string[], cutoff: number, key?: string): number {
+    const marks = providers.map(() => '?').join(', ');
+    const result = this.db
+      .prepare(`DELETE FROM raw WHERE provider IN (${marks}) AND fetched_at <= ?${key ? ' AND key = ?' : ''}`)
+      .run(...providers, cutoff, ...(key ? [key] : []));
+    return Number(result.changes);
+  }
+
+  /** Merged documents whose JSON mentions `text`, for the caller to read and judge. */
+  entriesMentioning(text: string, key?: string): { key: string; merged: string }[] {
+    return this.db
+      .prepare(`SELECT key, merged FROM entries WHERE merged LIKE ?${key ? ' AND key = ?' : ''}`)
+      .all(`%${text}%`, ...(key ? [key] : [])) as { key: string; merged: string }[];
+  }
+
+  /**
+   * Deletes a track's merged document and nothing else, so the next lookup asks every source again.
+   * Not blanked: an empty document is a cached "no lyrics exist", which would be served as a miss.
+   */
+  dropMerged(key: string): void {
+    this.db.prepare('DELETE FROM entries WHERE key = ?').run(key);
+  }
+
+  /** Folds the write-ahead log into the file and empties it, so what was deleted is not left in it. */
+  checkpoint(): void {
+    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   }
 
   // ---- what each source said ---------------------------------------------

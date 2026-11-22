@@ -30,6 +30,16 @@ import { cacheKey, type TrackQuery } from './match.ts';
 import { isLanguage, languageOf, LANGUAGES } from './language.ts';
 import { parsePlayerId, withPlayerIsrc } from './playerId.ts';
 import { creditsOf, parseAttribution, sourceLabel, SPICY_LYRICS_URL } from './providers/spicylyrics.ts';
+import {
+  fromSpicyLyrics,
+  isSpicyLyrics,
+  SPICY_KEEP_MS,
+  SPICY_REFUSAL,
+  SPICY_SWEEP_MS,
+  spicyExpiry,
+  sweepSpicyLyrics,
+  withdrawRaw,
+} from './spicyTerms.ts';
 import type { LyricsDocument, MergedDocument } from './model.ts';
 import { redact } from './http.ts';
 
@@ -70,6 +80,8 @@ export function createApp(databasePath: string): App {
   // Before anything reads them: a removed source's settings are deleted, not carried.
   const retired = settings.retire();
   if (retired.length > 0) store.log('info', null, `removed the settings of a retired source: ${retired.join(', ')}`);
+  // Before anything is served: the server may have been down past the day something fell due.
+  deleteExpiredSpicyLyrics(store);
   settings.ensureApiKey();
   const resolver = new Resolver(store, settings);
   const refresher = new Refresher(store, settings);
@@ -80,9 +92,20 @@ export function createApp(databasePath: string): App {
  * @param overrides host and port, for tests that need an ephemeral port rather than the
  *   configured one.
  */
+/**
+ * Spicy Lyrics' lyrics, deleted at twenty-eight days whether or not anybody asks for the track.
+ * At boot and on a timer; see `spicyTerms.ts`.
+ */
+function deleteExpiredSpicyLyrics(store: Store): void {
+  const { raw, documents } = sweepSpicyLyrics(store);
+  if (raw === 0 && documents === 0) return;
+  store.checkpoint();
+  store.log('info', 'spicylyrics', `deleted at twenty-eight days: ${raw} responses, ${documents} merged documents`);
+}
+
 export function start(
   app: App,
-  overrides: { host?: string; port?: number; quiet?: boolean } = {},
+  overrides: { host?: string; port?: number; quiet?: boolean; spicySweepMs?: number } = {},
 ): ReturnType<typeof createServer> {
   const stored = app.settings.read();
   const config = {
@@ -97,6 +120,17 @@ export function start(
       if (!response.headersSent) send(response, 500, { error: 'internal error' });
     });
   });
+
+  // Unreferenced, so it never keeps the process alive, and stopped with the server.
+  const sweep = setInterval(() => {
+    try {
+      deleteExpiredSpicyLyrics(app.store);
+    } catch (error) {
+      app.store.log('error', 'spicylyrics', `the deletion sweep failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }, overrides.spicySweepMs ?? SPICY_SWEEP_MS);
+  sweep.unref();
+  server.on('close', () => clearInterval(sweep));
 
   server.listen(config.port, config.host, () => {
     const address = server.address();
@@ -424,8 +458,9 @@ async function handle(app: App, request: IncomingMessage, response: ServerRespon
       if (!key || !provider) return send(response, 400, { error: 'need a key and a provider' });
 
       // The body stays on disk, marked unusable, so the evidence survives and the reason is recorded
-      // next to it. Then re-merge at once: the point of the action is that the answer changes now.
-      app.store.supersedeRaw(key, provider, 'dropped by hand: timings did not fit the track');
+      // next to it; Spicy Lyrics' is deleted instead. Then re-merge at once: the point of the action
+      // is that the answer changes now.
+      withdrawRaw(app.store, key, provider, 'dropped by hand: timings did not fit the track');
       app.store.log('warn', null, `dropped ${provider} for ${key}: timings did not fit the track`);
       const document = app.resolver.remerge(key);
 
@@ -506,11 +541,18 @@ async function handle(app: App, request: IncomingMessage, response: ServerRespon
 
     case 'GET /admin/api/entries':
       return send(response, 200, {
-        entries: app.store.listEntries({
-          search: url.searchParams.get('search') ?? undefined,
-          limit: Number(url.searchParams.get('limit') ?? 50),
-          offset: Number(url.searchParams.get('offset') ?? 0),
-        }),
+        entries: app.store
+          .listEntries({
+            search: url.searchParams.get('search') ?? undefined,
+            limit: Number(url.searchParams.get('limit') ?? 50),
+            offset: Number(url.searchParams.get('offset') ?? 0),
+          })
+          .map((entry) => {
+            const document = parseMerged(entry.merged);
+            return document && fromSpicyLyrics(document)
+              ? { ...entry, merged: JSON.stringify(withoutSpicyWords(document)) }
+              : entry;
+          }),
       });
 
     case 'GET /admin/api/entry': {
@@ -532,7 +574,7 @@ async function handle(app: App, request: IncomingMessage, response: ServerRespon
         asked,
         language: languageOf(app.store, key),
         entry: entry ? { ...entry, merged: undefined } : null,
-        merged: entry?.merged ? JSON.parse(entry.merged) : null,
+        merged: withoutSpicyWords(parseMerged(entry?.merged)),
         extras,
         raw: app.store.getRaw(key).map((raw) => ({
           provider: raw.provider,
@@ -543,6 +585,8 @@ async function handle(app: App, request: IncomingMessage, response: ServerRespon
           // exactly like a good one.
           ok: raw.ok,
           note: raw.note,
+          // Spicy Lyrics' response is listed, never shown, and says when it will be deleted.
+          ...(isSpicyLyrics(raw.provider) ? { withheld: true, deletedAt: raw.fetchedAt + SPICY_KEEP_MS } : {}),
         })),
       });
     }
@@ -550,6 +594,8 @@ async function handle(app: App, request: IncomingMessage, response: ServerRespon
     case 'GET /admin/api/raw': {
       const key = url.searchParams.get('key') ?? '';
       const provider = url.searchParams.get('provider') ?? '';
+      // For anybody, the admin included, and before anything that says whether the track is held.
+      if (isSpicyLyrics(provider)) return send(response, 403, { error: SPICY_REFUSAL });
       if (viewer && !app.store.hasAsked(viewer.id, key)) {
         return send(response, 404, { error: 'no such archived response' });
       }
@@ -572,7 +618,7 @@ async function handle(app: App, request: IncomingMessage, response: ServerRespon
       const body = await readJson<{ key?: string }>(request);
       if (body?.key) {
         const document = app.resolver.remerge(body.key);
-        return send(response, 200, { ok: Boolean(document), document });
+        return send(response, 200, { ok: Boolean(document), document: withoutSpicyWords(document) });
       }
       // Awaited: it became async so the boot sweep could yield, and an un-awaited Promise serialises as
       // `{}` — the button reported `undefined/undefined` and reloaded the library before the work was
@@ -586,7 +632,7 @@ async function handle(app: App, request: IncomingMessage, response: ServerRespon
       if (!track) return send(response, 400, { error: 'need at least a title' });
       // A test from the page, not somebody asking for the track.
       const resolution = await app.resolver.resolve(track, { force: body?.force === true, countHit: false });
-      return send(response, 200, resolution);
+      return send(response, 200, { ...resolution, document: withoutSpicyWords(resolution.document) });
     }
 
     case 'GET /admin/api/events': {
@@ -676,7 +722,13 @@ async function lyrics(
   response.setHeader('X-Cache', resolution.source);
   response.setHeader('X-Lyrics-Source', resolution.document.provenance.timing);
 
-  // Bare TTML, for saving a file or handing to the community tooling.
+  // Spicy Lyrics' terms: what came through it leaves in the app's envelope below and in no other
+  // shape, whoever holds the key.
+  if (spicy && (format === 'ttml' || format === 'json')) {
+    return send(response, 403, { error: SPICY_REFUSAL });
+  }
+
+  // Bare TTML, for a source whose terms allow a file.
   if (format === 'ttml') {
     response.writeHead(200, { 'Content-Type': 'application/ttml+xml; charset=utf-8' });
     return void response.end(writeTtml(resolution.document));
@@ -712,8 +764,16 @@ async function lyrics(
       lyrics: unsynced ? writePlainText(resolution.document) : writeTtml(resolution.document),
       source: resolution.document.provenance.timing,
       providerName: credit,
-      // Spicy Lyrics' terms: the people behind a community sync, and a link, wherever its words show.
-      ...(spicy ? { credits: creditsOf(spicy), creditRequired: true, sourceUrl: SPICY_LYRICS_URL } : {}),
+      // Spicy Lyrics' terms: the people behind a community sync, and a link, wherever its words show;
+      // and the moment the app has to delete its copy, counted from the fetch rather than from now.
+      ...(spicy
+        ? {
+            credits: creditsOf(spicy),
+            creditRequired: true,
+            sourceUrl: SPICY_LYRICS_URL,
+            expiresAt: spicyExpiry(app.store, resolution.key, resolution.document),
+          }
+        : {}),
       isrc,
       // Not part of the contract; useful when watching what the server is doing.
       key: resolution.key,
@@ -733,7 +793,7 @@ async function lyrics(
 function creditFor(app: App, key: string, document: MergedDocument): string {
   const label = (id: string): string => {
     // Named for where its file came from, as its terms ask.
-    if (id === 'spicylyrics') return sourceLabel(spicyAttribution(app, key, document)?.source ?? null);
+    if (isSpicyLyrics(id)) return sourceLabel(spicyAttribution(app, key, document)?.source ?? null);
     const contributed = id.startsWith('app:');
     const provider = providerById(contributed ? id.slice(4) : id);
     const name = provider?.label ?? id;
@@ -765,11 +825,27 @@ function creditFor(app: App, key: string, document: MergedDocument): string {
 
 /** What Spicy Lyrics said about its file, when any part of the answer came from it. */
 function spicyAttribution(app: App, key: string, document: MergedDocument) {
-  const { provenance } = document;
-  const sources = [provenance.timing, ...provenance.syllables, provenance.translation, provenance.romanization, provenance.background];
-  if (!sources.includes('spicylyrics')) return null;
+  if (!fromSpicyLyrics(document)) return null;
   const note = app.store.getRaw(key).filter((raw) => raw.provider === 'spicylyrics').at(-1)?.note;
   return parseAttribution(note) ?? { source: null };
+}
+
+function parseMerged(merged: string | null | undefined): MergedDocument | null {
+  if (!merged) return null;
+  try {
+    return JSON.parse(merged) as MergedDocument;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A merged document as the admin routes may return it. One with a part from Spicy Lyrics says what
+ * it is and where it came from, without the words: its terms keep those to the app's envelope.
+ */
+function withoutSpicyWords<T extends MergedDocument | null>(document: T): T {
+  if (!document || !fromSpicyLyrics(document)) return document;
+  return { ...document, lines: [], songWriters: [], lineCount: document.lines.length, withheld: SPICY_REFUSAL } as T;
 }
 
 /**
@@ -815,6 +891,10 @@ async function contribute(
   // Namespaced so a contribution never overwrites what the server fetched itself, and so it
   // is obvious in the admin page where a line came from.
   const provider = `app:${(body.provider ?? 'unknown').replace(/[^\w-]/g, '')}`;
+  // Spicy Lyrics' lyrics are asked for by the server, under its own key, and deleted on its clock.
+  if (isSpicyLyrics(provider)) {
+    return send(response, 403, { error: "Spicy Lyrics' terms: its lyrics are not taken as a contribution" });
+  }
   app.store.putRaw({
     key,
     provider,

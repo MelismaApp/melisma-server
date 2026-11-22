@@ -5,7 +5,8 @@
  * owner's; their terms expect a server to hold it and serve its own users, and bind that server to
  * attribution (the envelope's credit fields, from `UploadAttribution`), to a key on every route that
  * serves the words (so this source is off while the local network may look up without one), and to
- * refetching what it holds within thirty days (the resolver caps this source's cache age).
+ * not archiving them or handing them out as files: see `spicyTerms.ts` for what is deleted and when,
+ * and what is refused.
  */
 
 import { cleanTitleOf, primaryArtistOf, type TrackQuery } from '../match.ts';
@@ -19,7 +20,7 @@ export const SPICY_LYRICS_URL = 'https://spicylyrics.org';
 const SPOTIFY_ID = /^[0-9A-Za-z]{22}$/;
 const ISRC = /^[A-Z0-9]{12}$/;
 
-/** What the API says about where a file came from, and who made it. Archived as the raw row's note. */
+/** What the API says about where a file came from, and who made it. Kept as the raw row's note, and deleted with it. */
 export interface SpicyAttribution {
   source: 'spicy_lyrics' | 'apple_music' | 'spotify' | null;
   maker?: { name: string; url?: string };

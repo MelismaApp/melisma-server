@@ -1382,10 +1382,15 @@ $('#cache-remerge').addEventListener('click', async () => {
   await loadCache();
 });
 
-function fromSpicyLyrics(provenance) {
-  if (!provenance) return false;
-  return [provenance.timing, ...(provenance.syllables ?? []), provenance.translation, provenance.romanization, provenance.background]
-    .includes('spicylyrics');
+/**
+ * In place of the words, for a document with a part from Spicy Lyrics: the server sends it without
+ * them, since that source's terms keep its lyrics to the app.
+ */
+function withheldNote(document_) {
+  return el('div', {
+    class: 'card desc',
+    text: `${document_.lineCount} lines, not shown here. ${document_.withheld}.`,
+  });
 }
 
 /** The languages a track can be tagged with. See src/language.ts. */
@@ -1447,8 +1452,8 @@ async function showEntry(key) {
             await loadCache();
           },
         }) : null,
-        // Not for words that came through Spicy Lyrics: its terms say no files.
-        fromSpicyLyrics(provenance)
+        // Not for words that came through Spicy Lyrics: its terms say no files, and the route refuses.
+        data.merged?.withheld
           ? el('span', { class: 'desc', text: 'No TTML download: Spicy Lyrics terms' })
           : el('a', {
               class: 'action',
@@ -1529,14 +1534,20 @@ async function showEntry(key) {
                   el('td', { class: 'desc', text: when(raw.fetchedAt) }),
                   el('td', { class: 'desc', text: raw.note ?? '' }),
                   el('td', {}, [
-                    el('a', {
-                      href: `/admin/api/raw?key=${encodeURIComponent(key)}&provider=${encodeURIComponent(
-                        raw.provider,
-                      )}`,
-                      target: '_blank',
-                      rel: 'noreferrer',
-                      text: 'view',
-                    }),
+                    raw.withheld
+                      ? el('span', {
+                          class: 'desc',
+                          text: `not viewable; deleted ${new Date(raw.deletedAt).toLocaleDateString()}`,
+                          title: 'Spicy Lyrics terms: held for twenty-eight days at most, and never shown.',
+                        })
+                      : el('a', {
+                          href: `/admin/api/raw?key=${encodeURIComponent(key)}&provider=${encodeURIComponent(
+                            raw.provider,
+                          )}`,
+                          target: '_blank',
+                          rel: 'noreferrer',
+                          text: 'view',
+                        }),
                   ]),
                 ]),
               ),
@@ -1547,7 +1558,11 @@ async function showEntry(key) {
 
     data.extras ? extrasCard(data.extras) : null,
 
-    data.merged ? el('div', { class: 'card lyric-preview' }, preview(data.merged)) : null,
+    data.merged?.withheld
+      ? withheldNote(data.merged)
+      : data.merged
+        ? el('div', { class: 'card lyric-preview' }, preview(data.merged))
+        : null,
     // `replaceChildren` prints a null as the text "null", so a track with nothing archived, no extras
     // and no lyrics ended in "nullnullnull".
   ].filter(Boolean));
@@ -1904,9 +1919,11 @@ $('#try-go').addEventListener('click', async () => {
             ]),
           ])
         : null,
-      resolution.document
-        ? el('div', { class: 'card lyric-preview' }, preview(resolution.document))
-        : null,
+      resolution.document?.withheld
+        ? withheldNote(resolution.document)
+        : resolution.document
+          ? el('div', { class: 'card lyric-preview' }, preview(resolution.document))
+          : null,
     );
   } catch (error) {
     toast(error.message, true);

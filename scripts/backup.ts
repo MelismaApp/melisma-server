@@ -15,6 +15,9 @@
  *
  * `BL_DATA` picks the database, the same as the server. Opened read-only, so it cannot disturb the
  * server that has it open.
+ *
+ * Spicy Lyrics' lyrics are taken out of the copy before it leaves: its terms do not allow them to
+ * be archived, and a backup is an archive. Those tracks are looked up afresh after a restore.
  */
 
 import { createHash } from 'node:crypto';
@@ -43,6 +46,15 @@ async function send(): Promise<void> {
     const db = new DatabaseSync(source, { readOnly: true });
     db.exec(`VACUUM INTO '${target.replaceAll("'", "''")}'`);
     db.close();
+
+    // From the copy, never the live database. The store overwrites what it deletes, and the
+    // checkpoint puts that in the file that is about to be read.
+    const { Store } = await import('../src/db.ts');
+    const { stripSpicyLyrics } = await import('../src/spicyTerms.ts');
+    const copy = new Store(target);
+    stripSpicyLyrics(copy);
+    copy.checkpoint();
+    copy.close();
     const bytes = readFileSync(target);
     const sha = createHash('sha256').update(bytes).digest('hex');
     process.stdout.write(BEGIN);

@@ -19,6 +19,7 @@ import { cacheKey, type TrackQuery } from './match.ts';
 import { redact, sleep } from './http.ts';
 import type { Config, Settings } from './config.ts';
 import type { Store } from './db.ts';
+import { deleteExpiredRaw, sweepSpicyLyrics, withdrawRaw } from './spicyTerms.ts';
 import { document, line, type LyricsDocument, type MergedDocument } from './model.ts';
 import { parseTtml } from './format/ttml.ts';
 import { parseLrc } from './format/lrc.ts';
@@ -694,8 +695,10 @@ export class Resolver {
               // Asked exactly, and it has nothing. Its earlier name-matched body is not merely older,
               // it is about a different recording — so it stops being merged from. Flagged rather than
               // deleted: the archive is the point of this server, and the evidence is worth keeping.
+              // (Spicy Lyrics' is deleted; `withdrawRaw` chooses.)
               if (supersedable.has(provider.id)) {
-                this.store.supersedeRaw(
+                withdrawRaw(
+                  this.store,
                   key,
                   provider.id,
                   'superseded: asked again by ISRC and this source has no such recording',
@@ -797,6 +800,12 @@ export class Resolver {
     const entry = this.store.getEntry(key);
     if (!entry) return null;
 
+    // Spicy Lyrics' terms: what came through it is deleted at twenty-eight days. The timer does
+    // that; this is for the hour it may not have run yet. Nothing cached is the answer then.
+    if (entry.merged?.includes('spicylyrics') && sweepSpicyLyrics(this.store, Date.now(), key).documents > 0) {
+      return null;
+    }
+
     const age = Date.now() - entry.updatedAt;
 
     // Before anything else: if the algorithm has moved on, rebuild from the archive. This
@@ -820,9 +829,7 @@ export class Resolver {
       return { document: null, key, source: 'cache' };
     }
 
-    // Spicy Lyrics' terms: what came from it is refetched within thirty days, whatever the refresh is.
-    const refreshDays = entry.merged.includes('"spicylyrics"') ? Math.min(config.refreshDays, 30) : config.refreshDays;
-    if (age > refreshDays * 86_400_000) return null;
+    if (age > config.refreshDays * 86_400_000) return null;
 
     try {
       return { document: JSON.parse(entry.merged) as MergedDocument, key, source: 'cache' };
@@ -1017,6 +1024,8 @@ export class Resolver {
    * an entry from before archiving, or one whose providers all failed.
    */
   remerge(key: string, config = this.settings.read()): MergedDocument | null {
+    // Never rebuilt from a Spicy Lyrics response that is past its time.
+    deleteExpiredRaw(this.store, Date.now(), key);
     const raws = this.store.getRaw(key);
     if (raws.length === 0) return null;
 

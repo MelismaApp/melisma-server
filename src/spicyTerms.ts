@@ -1,0 +1,109 @@
+/**
+ * Spicy Lyrics' terms, where they bind what the server keeps and what it hands out.
+ *
+ * Its lyrics are not archived. A response is held for at most twenty-eight days from the moment
+ * it was fetched, then deleted, and every merged document with a part from it is deleted with it;
+ * the next lookup asks afresh. That happens on a timer and at boot, not when a track is looked up,
+ * so a song nobody plays again is deleted all the same. Twenty-eight rather than the thirty the
+ * terms give, so the hour between sweeps never crosses it.
+ *
+ * They are served to the app, in its envelope, and in no other shape: not as a file, not as the
+ * structured document, not as the response as it arrived, and not into a backup.
+ */
+
+import type { Store } from './db.ts';
+import type { Provenance } from './model.ts';
+
+/** The source, and a contribution made in its name: refused now, and swept if one was ever stored. */
+const IDS = ['spicylyrics', 'app:spicylyrics'];
+
+export const SPICY_KEEP_MS = 28 * 86_400_000;
+export const SPICY_SWEEP_MS = 3_600_000;
+
+export const SPICY_REFUSAL =
+  "Spicy Lyrics' terms: lyrics that came through it are served only to the app, never as a file, a document or a raw response";
+
+export function isSpicyLyrics(provider: string): boolean {
+  return IDS.includes(provider);
+}
+
+/** Whether any part of a merged document came through Spicy Lyrics. */
+export function fromSpicyLyrics(document: { provenance: Provenance }): boolean {
+  return parts(document.provenance).length > 0;
+}
+
+function parts(provenance: Provenance): string[] {
+  return [
+    provenance.timing,
+    ...(provenance.syllables ?? []),
+    provenance.translation,
+    provenance.romanization,
+    provenance.background,
+    ...(provenance.songWriters ?? []),
+  ].filter((id): id is string => typeof id === 'string' && isSpicyLyrics(id));
+}
+
+/**
+ * When a document's Spicy Lyrics parts have to be gone: the oldest fetch among them, plus the cap.
+ * Null for a document with none. Zero when the response is not held, since nothing then says the
+ * words are in time.
+ */
+export function spicyExpiry(store: Store, key: string, document: { provenance: Provenance }): number | null {
+  const named = parts(document.provenance);
+  if (named.length === 0) return null;
+  const held = store.getRaw(key);
+  let oldest = Infinity;
+  for (const id of named) {
+    const raw = held.find((row) => row.provider === id);
+    if (!raw) return 0;
+    oldest = Math.min(oldest, raw.fetchedAt);
+  }
+  return oldest + SPICY_KEEP_MS;
+}
+
+/**
+ * Deletes what is past its time: the responses, and the merged documents built on them. For one
+ * track with `key`, which is what a read does on its way to the cache; for all of them without.
+ */
+export function sweepSpicyLyrics(store: Store, now = Date.now(), key?: string): { raw: number; documents: number } {
+  let documents = 0;
+  for (const entry of store.entriesMentioning(IDS[0], key)) {
+    if (expired(store, entry.key, entry.merged, now)) {
+      store.dropMerged(entry.key);
+      documents++;
+    }
+  }
+  return { raw: deleteExpiredRaw(store, now, key), documents };
+}
+
+/** Deletes the responses that are past their time, so nothing is rebuilt from one. */
+export function deleteExpiredRaw(store: Store, now = Date.now(), key?: string): number {
+  return store.deleteRawBefore(IDS, now - SPICY_KEEP_MS, key);
+}
+
+function expired(store: Store, key: string, merged: string, now: number): boolean {
+  let document: { provenance?: Provenance };
+  try {
+    document = JSON.parse(merged) as { provenance?: Provenance };
+  } catch {
+    // It names the source and cannot be read, so it cannot be shown to be in time.
+    return true;
+  }
+  if (!document?.provenance) return true;
+  const expiry = spicyExpiry(store, key, { provenance: document.provenance });
+  return expiry !== null && expiry <= now;
+}
+
+/** Everything of Spicy Lyrics' in a copy of the database, whatever its age. For a backup. */
+export function stripSpicyLyrics(copy: Store): { raw: number; documents: number } {
+  return sweepSpicyLyrics(copy, Number.MAX_SAFE_INTEGER);
+}
+
+/**
+ * Stops a source's response being merged from. For every other source it stays on disk, marked,
+ * as evidence; Spicy Lyrics' is deleted, since a marked copy is still a copy.
+ */
+export function withdrawRaw(store: Store, key: string, provider: string, note: string): void {
+  if (isSpicyLyrics(provider)) store.deleteRaw(key, provider);
+  else store.supersedeRaw(key, provider, note);
+}
