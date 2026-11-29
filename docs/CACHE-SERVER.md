@@ -331,7 +331,10 @@ expired last week and a track nobody has transcribed. Those need telling apart f
 Spotify id (preferred: an ISRC links to one release and can miss a sync the id finds), by ISRC, or
 by a search taken only when it calls the match `exact`. It is asked first, ahead of Apple. The
 application's secret key (`sl_sk_…`) is pasted under **Tokens**, saved once and never returned on
-any route, the Reveal button included. Their terms, and how the server keeps them:
+any route, the Reveal button included. Adding
+[Melisma from the catalog](https://developers.spicylyrics.org/catalog/melisma) makes such an
+application, with the client key the app takes beside the secret one. Their terms, and how the
+server keeps them:
 
 - **A key on every lookup.** The source is off while **Allow the local network** is on, since that
   setting lets a lookup through without one. `isConfigured` says so, and the Sources tab shows it.
