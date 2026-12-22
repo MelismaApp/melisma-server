@@ -3,6 +3,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import type { AddressInfo } from 'node:net';
 
 import {
+  canHold,
   CorrectionsFull,
   heldCorrections,
   isSameSong,
@@ -227,7 +228,7 @@ test('entries that turn out to be one song become one', () => {
 
 test('a name that fits two songs goes to the first, as in the app, and stays with it', () => {
   // Five seconds apart, so two songs, and the upload's length is within reach of both.
-  const two = file([song({ durationMs: 200_000, isrc: ISRC, language: { language: 'nan', at: 1 } }), song({ durationMs: 205_000, language: { language: 'nan', at: 1 } })]);
+  const two = file([song({ durationMs: 200_000, language: { language: 'nan', at: 1 } }), song({ durationMs: 205_000, language: { language: 'nan', at: 1 } })]);
   const between = file([song({ durationMs: 202_000, isrc: 'TWA000000001', language: { language: 'zh', at: 2 } })]);
   for (const files of [[two, between], [two, between, between]]) {
     assert.deepEqual(merged(...files).songs.map((s) => (s.language as Item).language), ['zh', 'nan']);
@@ -254,12 +255,11 @@ test('merging settles', () => {
   // Each file knowing some of what is true of a song. Two of these are versions with one name.
   type Real = readonly [string, number, string?, string?];
   const songs: Real[] = [['a', 200_000, SP1, ISRC], ['a', 260_000, SP2, 'TWA000000001'], ['b', 200_000]];
-  // The first again on another release, with ids of its own. Only one of each is kept, so this is of
-  // songs that have their names, as the app writes them; one known by an id alone may be left apart.
+  // The first again on another release, with ids of its own.
   const releases: Real[] = [...songs, ['a', 201_000, '1'.repeat(22), 'TWA000000003']];
-  const known = (from: Real[], always: boolean) => () => {
+  const known = (from: Real[]) => () => {
     const [title, durationMs, spotifyId, isrc] = pick(from);
-    const named = always || !isrc || pick([true, true, false]);
+    const named = !isrc || pick([true, true, false]);
     return {
       ...(named ? { title, artist: 'x', durationMs: durationMs + pick([-1_000, 0, 1_000]) } : {}),
       ...(!named || pick([true, false]) ? { spotifyId } : {}),
@@ -267,7 +267,7 @@ test('merging settles', () => {
     };
   };
 
-  for (const [identity, consistent] of [[anything, false], [known(releases, true), true], [known(songs, false), true]] as const) {
+  for (const [identity, consistent] of [[anything, false], [known(songs), true], [known(releases), true]] as const) {
     for (let round = 0; round < 300; round++) {
       const files = [1, 2, 3].map(() => file(Array.from({ length: pick([1, 2, 4]) }, () => ({ ...identity(), ...said() }))));
       const held = read(file([]));
@@ -282,7 +282,10 @@ test('merging settles', () => {
       const settled = writeCorrections(held);
       assert.equal(writeCorrections(read(settled)), settled, 'and it reads back as it was written');
       const entries = [...held.songs].map((entry) => entry.song);
-      for (const a of entries) for (const b of entries) assert.ok(a === b || !isSameSong(a, b), 'no song twice');
+      for (const a of entries) for (const b of entries) assert.ok(a === b || !canHold(a, b), 'no two that could be one');
+      const ids = (from: Array<Item | SongIdentity>) => new Set(from.flatMap((s) => [s.isrc, s.spotifyId]).filter(Boolean));
+      const uploaded = files.flatMap((next) => (JSON.parse(next) as { songs: Item[] }).songs);
+      assert.deepEqual([...ids(entries)].sort(), [...ids(uploaded)].sort(), 'and every id is still known');
       if (!consistent) continue;
       for (const next of files) mergeCorrections(held, read(next));
       assert.equal(writeCorrections(held), settled, `every file again: ${files.join('\n')}`);
@@ -487,9 +490,9 @@ test('an upload that changes only what is served can still be added', async () =
 });
 
 test('what is served is brought up to date when songs held apart are now one', async () => {
-  // As a server that told these two releases apart would have stored them.
+  // As a server with another idea of what is one song would have stored them.
   const one = song({ durationMs: 200_000, spotifyId: SP1, language: { language: 'nan', at: 5 } });
-  const other = song({ durationMs: 200_000, spotifyId: SP2, language: { language: 'zh', at: 6 } });
+  const other = song({ durationMs: 200_000, language: { language: 'zh', at: 6 } });
   app.store.saveCorrections(file([one, other]), 'before');
   const report = (await (await upload(file([one, other]))).json()) as { changed: boolean; counts: Item };
   assert.deepEqual([report.changed, report.counts.new, report.counts.newer], [true, 0, 0]);
@@ -602,8 +605,41 @@ test('a correction made on the single reaches the album, which has a Spotify id 
   await upload(said('nan', 5));
   assert.equal(await languageHeader({ ...TRACK, spotifyId: SP2 }), 'nan');
   await upload(file([{ ...TRACK, spotifyId: SP2, language: { language: 'zh', at: 6 } }]));
-  assert.equal((await served()).songs.length, 1);
-  assert.equal(await languageHeader(), 'zh');
+  // Two entries, so that neither id is forgotten, read as one song with the later choice standing.
+  assert.deepEqual((await served()).songs.map((s) => s.spotifyId), [SP1, SP2]);
+  for (const spotifyId of [SP1, SP2]) {
+    assert.equal(await languageHeader({ ...TRACK, spotifyId }), 'zh');
+    assert.equal(await languageHeader({ title: 'as another player has it', artist: '', spotifyId }), spotifyId === SP1 ? 'nan' : 'zh');
+  }
+});
+
+test('taking back covers both entries of a song that has two', async () => {
+  const both = file([
+    { ...TRACK, language: { language: 'nan', at: 5 }, readings: [fix('liǎo', 5)] },
+    { ...TRACK, spotifyId: SP2, language: { language: 'zh', at: 6 }, readings: [fix('lē', 4), fix('hǎo liǎo', 5, { text: '好了' })] },
+    { title: 'another song', artist: 'x', readings: [fix('liǎo', 5)] },
+  ]);
+  await upload(both);
+  const [first] = (await listed()).songs;
+  assert.deepEqual(await (await back({ song: first!.ref, what: 'reading', item: first!.readings[0]!.item })).json(), { taken: 2 });
+  assert.deepEqual((await served()).songs.map((s) => s.readings!.map((r) => r.reading)), [[null], [null, 'hǎo liǎo'], ['liǎo']]);
+  await back({ song: first!.ref, what: 'all' });
+  await upload(both);
+  const held = (await served()).songs;
+  assert.deepEqual(held.slice(0, 2).map((s) => (s.language as Item).language), [null, null]);
+  assert.ok(held.slice(0, 2).every((s) => s.readings!.every((r) => r.reading === null)));
+  assert.equal(held[2]!.readings![0]!.reading, 'liǎo', 'and no other song');
+});
+
+test('uploading again changes nothing when a song has two entries and a tag', async () => {
+  await tag('yue', { ...TRACK, spotifyId: '3'.repeat(22) });
+  const later = Date.now() + 1_000;
+  const both = file([{ ...TRACK, language: { language: 'nan', at: later } }, { ...TRACK, spotifyId: SP2, language: { language: 'zh', at: later + 1 } }]);
+  await upload(both);
+  const once = await (await admin('/v1/corrections')).text();
+  assert.equal(((await (await upload(both)).json()) as { changed: boolean }).changed, false);
+  assert.equal(await (await admin('/v1/corrections')).text(), once);
+  assert.deepEqual(app.store.languageTags().map((held) => held.language), ['zh']);
 });
 
 test('the later of a tag and a correction stands, and the two then agree', async () => {

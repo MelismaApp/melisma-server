@@ -2237,7 +2237,11 @@ function correctionsCard(song, name, readings) {
 
   return el('div', { class: 'card', style: 'padding: 0; overflow: hidden' }, [
     el('div', { class: 'inline', style: 'padding: 12px 14px; justify-content: space-between' }, [
-      el('div', { class: 'title', text: name }),
+      el('div', {}, [
+        el('div', { class: 'title', text: name }),
+        // What tells a single from its album, which are held apart when both have ids.
+        song?.album ? el('div', { class: 'desc', text: song.album }) : null,
+      ]),
       held
         ? takeBackButton('Take all back', { song: ref, what: 'all' }, `Take back every correction for ${name}? Every phone stops using them.`)
         : null,

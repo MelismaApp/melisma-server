@@ -73,7 +73,7 @@ interface ReadingFix {
 
 export interface SongCorrections {
   song: SongIdentity;
-  /** Where it stands in the list, which settles which of two is meant when a name fits both. */
+  /** Where it stands in the list, which settles which of two is meant when a song fits both. */
   order: number;
   language?: Chosen;
   /** By line digest. */
@@ -104,6 +104,18 @@ export function isSameSong(a: SongIdentity, b: SongIdentity): boolean {
   return a.durationMs <= 0 || b.durationMs <= 0 || Math.abs(a.durationMs - b.durationMs) <= LENGTH_TOLERANCE_MS;
 }
 
+/**
+ * Whether one entry can stand for both without forgetting an id either is known by. A single and its
+ * album stay two entries, each found by its own, and are read as one song.
+ */
+export function canHold(a: SongIdentity, b: SongIdentity): boolean {
+  return (
+    isSameSong(a, b) &&
+    (!a.spotifyId || !b.spotifyId || a.spotifyId === b.spotifyId) &&
+    (!a.isrc || !b.isrc || a.isrc === b.isrc)
+  );
+}
+
 function filledFrom(song: SongIdentity, other: SongIdentity): SongIdentity {
   return {
     title: song.title.trim() ? song.title : other.title,
@@ -116,15 +128,13 @@ function filledFrom(song: SongIdentity, other: SongIdentity): SongIdentity {
 }
 
 /**
- * Songs, no two of which are the same song. Indexed by each way one is recognised, since an upload is
- * matched against everything held.
+ * Songs, no two of which one entry could hold. Indexed by each way one is recognised, since an upload
+ * is matched against everything held.
  */
 export class SongList {
   private readonly entries = new Set<SongCorrections>();
   private begun = 0;
-  private readonly byIsrc = new Map<string, SongCorrections>();
-  private readonly bySpotifyId = new Map<string, SongCorrections>();
-  private readonly byName = new Map<string, Set<SongCorrections>>();
+  private readonly known = new Map<string, Set<SongCorrections>>();
 
   [Symbol.iterator](): Iterator<SongCorrections> {
     return this.entries[Symbol.iterator]();
@@ -134,26 +144,22 @@ export class SongList {
     return this.entries.size;
   }
 
-  /** Every entry that is `song`, the surest match first. More than one only when `song` says too little to choose. */
+  /** Every entry that is `song`, in the order they are held. What each says is combined, the later standing. */
   matching(song: SongIdentity): SongCorrections[] {
     const found = new Set<SongCorrections>();
-    const isrc = song.isrc && this.byIsrc.get(song.isrc);
-    if (isrc) found.add(isrc);
-    const spotify = song.spotifyId && this.bySpotifyId.get(song.spotifyId);
-    if (spotify) found.add(spotify);
-    if (song.title.trim()) {
-      const named = [...(this.byName.get(nameKey(song)) ?? [])].filter((entry) => isSameSong(entry.song, song));
-      for (const entry of named.sort((a, b) => a.order - b.order)) found.add(entry);
+    for (const way of waysKnown(song)) {
+      for (const entry of this.known.get(way) ?? []) if (isSameSong(entry.song, song)) found.add(entry);
     }
-    return [...found];
+    return [...found].sort((a, b) => a.order - b.order);
   }
 
   /**
-   * The entry for `song`, begun if there is none, with what `song` adds to its identity filled in.
-   * An entry that turns out to be the same song once that is known is folded into it.
+   * The entry to write what is said of `song` in, begun if none can hold it, with what `song` adds to
+   * its identity filled in. An entry that can then be folded into it is.
    */
   entryFor(song: SongIdentity): SongCorrections {
-    let entry = this.matching(song)[0];
+    const holding = (of: SongIdentity) => this.matching(of).find((entry) => canHold(entry.song, of));
+    let entry = holding(song);
     if (entry) {
       this.unindex(entry);
       entry.song = filledFrom(entry.song, song);
@@ -161,7 +167,7 @@ export class SongList {
       entry = { song, order: this.begun++, lines: new Map(), readings: new Map() };
       this.entries.add(entry);
     }
-    for (let same = this.matching(entry.song)[0]; same; same = this.matching(entry.song)[0]) {
+    for (let same = holding(entry.song); same; same = holding(entry.song)) {
       this.unindex(same);
       this.entries.delete(same);
       entry.song = filledFrom(entry.song, same.song);
@@ -174,23 +180,25 @@ export class SongList {
   }
 
   private index(entry: SongCorrections): void {
-    if (entry.song.isrc) this.byIsrc.set(entry.song.isrc, entry);
-    if (entry.song.spotifyId) this.bySpotifyId.set(entry.song.spotifyId, entry);
-    const key = nameKey(entry.song);
-    const named = this.byName.get(key);
-    if (named) named.add(entry);
-    else this.byName.set(key, new Set([entry]));
+    for (const way of waysKnown(entry.song)) {
+      const others = this.known.get(way);
+      if (others) others.add(entry);
+      else this.known.set(way, new Set([entry]));
+    }
   }
 
   private unindex(entry: SongCorrections): void {
-    if (entry.song.isrc) this.byIsrc.delete(entry.song.isrc);
-    if (entry.song.spotifyId) this.bySpotifyId.delete(entry.song.spotifyId);
-    this.byName.get(nameKey(entry.song))?.delete(entry);
+    for (const way of waysKnown(entry.song)) this.known.get(way)?.delete(entry);
   }
 }
 
-function nameKey(song: SongIdentity): string {
-  return JSON.stringify([song.title.trim().toLowerCase(), song.artist.trim().toLowerCase()]);
+/** A key for each way a song is recognised; the length, which only has to be near, is left to `isSameSong`. */
+function waysKnown(song: SongIdentity): string[] {
+  const ways: string[] = [];
+  if (song.isrc) ways.push(`isrc ${song.isrc}`);
+  if (song.spotifyId) ways.push(`spotify ${song.spotifyId}`);
+  if (song.title.trim()) ways.push(`name ${JSON.stringify([song.title.trim().toLowerCase(), song.artist.trim().toLowerCase()])}`);
+  return ways;
 }
 
 /** On a tie what is held stands, so the same file twice changes nothing. */
@@ -572,9 +580,8 @@ export function uploadCorrections(
   for (const tag of store.languageTags()) {
     const song = ofTag(tag);
     if (!song || !incoming.songs.matching(song).some((entry) => entry.language)) continue;
-    const entry = held.songs.entryFor(song);
     const tagged = { language: tag.language, at: tag.taggedAt };
-    if (newer(entry.language, tagged)) entry.language = tagged;
+    if (newer(languageSaid(held, song) ?? undefined, tagged)) held.songs.entryFor(song).language = tagged;
   }
 
   const report = mergeCorrections(held, incoming);
@@ -643,29 +650,35 @@ export interface TakeBack {
 
 /**
  * Deletes, by storing that it was taken back: an item merely gone would return with the next file
- * or phone that still has it. Returns how many items that changed.
+ * or phone that still has it. From every entry for the song, which phones read as one. Returns how
+ * many items that changed.
  */
 export function takeBack(store: Store, asked: TakeBack, now = Date.now()): number {
   const corrections = toChange(store);
-  const entry = asked.song === null ? null : [...corrections.songs].find((known) => songRef(known.song) === asked.song);
-  if (entry === undefined) return 0;
+  const named = [...corrections.songs].find((known) => songRef(known.song) === asked.song);
+  if (asked.song !== null && !named) return 0;
   const every = asked.what === 'all';
   let taken = 0;
+  const readings = (from: Map<string, ReadingFix>) => {
+    for (const [id, fix] of from) {
+      if (fix.reading === null || !(every || (asked.what === 'reading' && asked.item === id))) continue;
+      from.set(id, { ...fix, reading: null, at: after(fix, now) });
+      taken++;
+    }
+  };
 
-  if (entry?.language?.language && (every || asked.what === 'language')) {
-    entry.language = { language: null, at: after(entry.language, now) };
-    taken++;
-  }
-  for (const [line, chosen] of entry?.lines ?? []) {
-    if (chosen.language === null || !(every || (asked.what === 'line' && asked.item === line))) continue;
-    entry!.lines.set(line, { language: null, at: after(chosen, now) });
-    taken++;
-  }
-  const readings = entry ? entry.readings : corrections.everywhere;
-  for (const [id, fix] of readings) {
-    if (fix.reading === null || !(every || (asked.what === 'reading' && asked.item === id))) continue;
-    readings.set(id, { ...fix, reading: null, at: after(fix, now) });
-    taken++;
+  if (!named) readings(corrections.everywhere);
+  for (const entry of named ? corrections.songs.matching(named.song) : []) {
+    if (entry.language?.language && (every || asked.what === 'language')) {
+      entry.language = { language: null, at: after(entry.language, now) };
+      taken++;
+    }
+    for (const [line, chosen] of entry.lines) {
+      if (chosen.language === null || !(every || (asked.what === 'line' && asked.item === line))) continue;
+      entry.lines.set(line, { language: null, at: after(chosen, now) });
+      taken++;
+    }
+    readings(entry.readings);
   }
   if (taken > 0) save(store, corrections);
   return taken;

@@ -347,8 +347,11 @@ still matches it, or `404` when nothing has been uploaded. The rest is the admin
   language: a song or a line marked `ja` is skipped, and none is ever told on a lookup.
 - **The same song**: by `isrc`, by `spotifyId`, or by title and artist ignoring case, with lengths
   within three seconds or one unknown. Any one is enough, and ids that differ do not make two songs: a
-  single and its album have a Spotify id each and are sung the same. Entries found to be one song
-  become one, each filling in what the other lacks. A name that fits two is taken as the first held.
+  single and its album have a Spotify id each and are sung the same.
+- **An entry has one of each id**, so songs whose ids differ stay two entries and neither id is
+  forgotten. They are read as one, the later of what they say standing. Entries with no such difference
+  become one, each filling in what the other lacks. What is said of a song that fits two is written in
+  the first that can hold it, and taking it back covers both.
 - **The upload is not trusted.** Every value is checked, an item that makes no sense is skipped and
   named in the preview, and a `version` above 1 is refused. An `at` past 8640000000000000 is skipped.
 - **Never more than the app reads.** An upload is at most 8,000,000 bytes and leaves no more than that
