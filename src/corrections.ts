@@ -527,13 +527,15 @@ function ofTag(tag: LanguageTag): SongIdentity | null {
 
 /**
  * A song as a lookup or a tag names it, held to what a file may say of one: a field that is too long
- * is left out, or the song could be written here and not read back. Null when nothing is left.
+ * is left out, or the song could be written here and not read back. Without its artist the title goes
+ * too, leaving the ids: a name with no artist is some other song's. Null when nothing is left.
  */
 function usable(song: SongIdentity): SongIdentity | null {
+  const artist = word(song.artist, MAX_NAME);
   const read = readSong({
     ...song,
-    title: word(song.title, MAX_NAME) ?? '',
-    artist: word(song.artist, MAX_NAME) ?? '',
+    title: artist === null ? '' : (word(song.title, MAX_NAME) ?? ''),
+    artist: artist ?? '',
     album: word(song.album, MAX_NAME) ?? '',
   } as Json);
   return typeof read === 'string' ? null : read;
@@ -565,7 +567,8 @@ export function uploadCorrections(
   apply: boolean,
 ): UploadReport | { error: string } {
   const held = toChange(store);
-  const before = writeCorrections(held);
+  // What phones are given, rather than `held` written out again, which reading may have merged.
+  const before = store.corrections()?.document ?? writeCorrections(empty());
   for (const tag of store.languageTags()) {
     const song = ofTag(tag);
     if (!song || !incoming.songs.matching(song).some((entry) => entry.language)) continue;

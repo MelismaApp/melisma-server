@@ -486,6 +486,24 @@ test('an upload that changes only what is served can still be added', async () =
   assert.equal(((await (await upload(said('nan', 5), true)).json()) as { changed: boolean }).changed, false);
 });
 
+test('what is served is brought up to date when songs held apart are now one', async () => {
+  // As a server that told these two releases apart would have stored them.
+  const one = song({ durationMs: 200_000, spotifyId: SP1, language: { language: 'nan', at: 5 } });
+  const other = song({ durationMs: 200_000, spotifyId: SP2, language: { language: 'zh', at: 6 } });
+  app.store.saveCorrections(file([one, other]), 'before');
+  const report = (await (await upload(file([one, other]))).json()) as { changed: boolean; counts: Item };
+  assert.deepEqual([report.changed, report.counts.new, report.counts.newer], [true, 0, 0]);
+  assert.equal((await served()).songs.length, 1);
+  assert.notEqual((await admin('/v1/corrections')).headers.get('etag'), '"before"');
+});
+
+test('a file with nothing in it is nothing to add', async () => {
+  const none = new Store(':memory:');
+  assert.deepEqual(uploadCorrections(none, read(file([])), true), { counts: { new: 0, newer: 0, unchanged: 0, older: 0 }, changes: [], changed: false });
+  assert.equal(none.corrections(), null);
+  none.close();
+});
+
 test('nothing done to a track’s lyrics reaches its corrections', async () => {
   await upload(file([song({ spotifyId: SP1, readings: [fix('liǎo', 5)] })]));
   const before = await (await admin('/v1/corrections')).text();
@@ -657,6 +675,20 @@ test('a song or a line is never marked Japanese, and a Japanese reading says not
   // Held and taken back like any other.
   await back({ song: (await listed()).songs[0]!.ref, what: 'all' });
   assert.equal((await served()).songs[0]!.readings![0]!.reading, null);
+});
+
+test('an artist too long to hold is not taken for a song with no artist', async () => {
+  await upload(file([{ title: TRACK.title, durationMs: TRACK.durationMs, language: { language: 'nan', at: 5 } }]));
+  const track = { ...TRACK, artist: 'x'.repeat(501) };
+  assert.equal(await languageHeader(track), null);
+  await tag('zh', track);
+  await tag(null, track);
+  const { songs } = await served();
+  assert.deepEqual(songs.map((s) => [s.title, s.spotifyId, (s.language as Item).language]), [[TRACK.title, undefined, 'nan'], ['', SP1, null]]);
+
+  // Its ids still say which song it is.
+  await upload(file([{ spotifyId: SP1, language: { language: 'yue', at: Date.now() + 1_000 } }]));
+  assert.equal(await languageHeader(track), 'yue');
 });
 
 test('a language taken back in a file clears the tag', async () => {
