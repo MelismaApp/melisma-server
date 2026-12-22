@@ -18,8 +18,14 @@ import { isrcFrom, spotifyIdFrom } from './match.ts';
 export const CORRECTIONS_FORMAT = 'melisma-corrections';
 export const CORRECTIONS_VERSION = 1;
 
-/** What the app will read, and so the most this accepts or holds. */
+/** The most the app will read. */
+const SERVED_MAX_BYTES = 8 * 1024 * 1024;
+
+/** The most an upload may be or leave held: less than that, so there is room to take choices back. */
 export const CORRECTIONS_MAX_BYTES = 8_000_000;
+
+/** The latest a choice in an upload may say it was made. Short of the largest whole number, so one made later has a time to have. */
+const LATEST_UPLOADED = 8_640_000_000_000_000;
 
 const MAX_NAME = 500;
 const MAX_TEXT = 12;
@@ -77,9 +83,13 @@ function sameName(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
+/**
+ * Any one way of recognising a song is enough. Ids that differ do not make two songs: a single and
+ * its album have a Spotify id each, a reissue a new ISRC, and all are sung the same.
+ */
 export function isSameSong(a: SongIdentity, b: SongIdentity): boolean {
   if (a.isrc && a.isrc === b.isrc) return true;
-  if (a.spotifyId && b.spotifyId) return a.spotifyId === b.spotifyId;
+  if (a.spotifyId && a.spotifyId === b.spotifyId) return true;
   if (!a.title.trim() || !sameName(a.title, b.title) || !sameName(a.artist, b.artist)) return false;
   return a.durationMs <= 0 || b.durationMs <= 0 || Math.abs(a.durationMs - b.durationMs) <= LENGTH_TOLERANCE_MS;
 }
@@ -206,9 +216,10 @@ function isObject(value: unknown): value is Json {
 
 /**
  * Reads a file, which may come from anywhere: every value is checked, and an item that makes no
- * sense is left out by itself rather than failing the rest.
+ * sense is left out by itself rather than failing the rest. `latest` is for what the server wrote
+ * itself, where a choice can be later than any upload may say.
  */
-export function readCorrections(text: string): ReadResult {
+export function readCorrections(text: string, latest = LATEST_UPLOADED): ReadResult {
   let root: unknown;
   try {
     root = JSON.parse(text);
@@ -232,21 +243,21 @@ export function readCorrections(text: string): ReadResult {
 
     let language: Chosen | undefined;
     if (json.language !== undefined) {
-      const chosen = isObject(json.language) ? readChosen(json.language) : 'not a choice';
+      const chosen = isObject(json.language) ? readChosen(json.language, latest) : 'not a choice';
       if (typeof chosen === 'string') skipped.push({ where: `${where}.language`, why: chosen });
       else language = chosen;
     }
     const lines: [string, Chosen][] = [];
     each(json.lines, `${where}.lines`, skipped, (item) => {
       if (typeof item.line !== 'string' || !LINE.test(item.line)) return 'not a line digest';
-      const chosen = readChosen(item);
+      const chosen = readChosen(item, latest);
       if (typeof chosen === 'string') return chosen;
       lines.push([item.line, chosen]);
       return null;
     });
     const readings: ReadingFix[] = [];
     each(json.readings, `${where}.readings`, skipped, (item) => {
-      const fix = readFix(item);
+      const fix = readFix(item, latest);
       if (typeof fix === 'string') return fix;
       readings.push(fix);
       return null;
@@ -261,7 +272,7 @@ export function readCorrections(text: string): ReadResult {
   });
 
   each(root.everywhere, 'everywhere', skipped, (item) => {
-    const fix = readFix(item);
+    const fix = readFix(item, latest);
     if (typeof fix === 'string') return fix;
     if (fix.line !== undefined) return 'a place in a line, with no song';
     keep(corrections.everywhere, fix);
@@ -321,17 +332,17 @@ function readSong(json: Json): SongIdentity | string {
   };
 }
 
-function isTime(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
+function isTime(value: unknown, latest: number): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= latest;
 }
 
-function readChosen(json: Json): Chosen | string {
+function readChosen(json: Json, latest: number): Chosen | string {
   if (json.language !== null && !isLanguage(json.language)) return 'not a language this knows';
-  if (!isTime(json.at)) return 'no time it was chosen';
+  if (!isTime(json.at, latest)) return 'no time it was chosen';
   return { language: json.language, at: json.at };
 }
 
-function readFix(json: Json): ReadingFix | string {
+function readFix(json: Json, latest: number): ReadingFix | string {
   if (!isLanguage(json.language)) return 'not a language this knows';
   const { text, line, position } = json;
   if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT) return 'no characters it is for';
@@ -342,7 +353,7 @@ function readFix(json: Json): ReadingFix | string {
   const syllables = reading?.split(' ') ?? [];
   if (reading !== null && syllables.length !== text.length) return 'not one syllable to a character';
   if (!syllables.every((syllable) => SYLLABLE.test(syllable))) return 'not a reading';
-  if (!isTime(json.at)) return 'no time it was chosen';
+  if (!isTime(json.at, latest)) return 'no time it was chosen';
 
   const fix: ReadingFix = { language: json.language, text, ...(from ? { from } : {}), reading, at: json.at };
   if (line === undefined || line === null) return position === undefined || position === null ? fix : 'a position in no line';
@@ -392,6 +403,14 @@ export interface Change {
 export interface MergeReport {
   counts: Record<Outcome, number>;
   changes: Change[];
+}
+
+export interface UploadReport extends MergeReport {
+  /**
+   * Whether what is served would change. It can with nothing new or newer: an older language still
+   * brings in the tag that stands over it, and a song may be known by more than it was.
+   */
+  changed: boolean;
 }
 
 /** Adds `incoming` to `held`, item by item, the newer of each standing. */
@@ -453,7 +472,7 @@ function empty(): Corrections {
 /** A copy to change. */
 function toChange(store: Store): Corrections {
   const stored = store.corrections();
-  const read = stored ? readCorrections(stored.document) : null;
+  const read = stored ? readCorrections(stored.document, Number.MAX_SAFE_INTEGER) : null;
   return read && 'corrections' in read ? read.corrections : empty();
 }
 
@@ -467,25 +486,41 @@ export function heldCorrections(store: Store): Corrections {
   return corrections;
 }
 
+/** Thrown before anything is stored, when there would be more than the app will read. */
+export class CorrectionsFull extends Error {
+  constructor() {
+    super('with that there would be more corrections than the app will read');
+  }
+}
+
 function save(store: Store, corrections: Corrections): void {
   const document = writeCorrections(corrections);
+  if (Buffer.byteLength(document) > SERVED_MAX_BYTES) throw new CorrectionsFull();
   store.saveCorrections(document, createHash('sha256').update(document).digest('hex').slice(0, 32));
   // The tag for the same song follows, so what a lookup says and what is served here agree.
   for (const tag of store.languageTags()) {
-    const said = languageSaid(corrections, ofTag(tag));
+    const song = ofTag(tag);
+    const said = song && languageSaid(corrections, song);
     if (said && said.at > tag.taggedAt) store.tagLanguage(tag.key, said.language, {}, said.at);
   }
 }
 
-function ofTag(tag: LanguageTag): SongIdentity {
-  return {
-    title: tag.title,
-    artist: tag.artist,
-    album: tag.album,
-    durationMs: tag.durationMs,
-    ...(tag.spotifyId ? { spotifyId: tag.spotifyId } : {}),
-    ...(tag.isrc ? { isrc: tag.isrc } : {}),
-  };
+function ofTag(tag: LanguageTag): SongIdentity | null {
+  return usable({ ...tag, spotifyId: tag.spotifyId ?? undefined, isrc: tag.isrc ?? undefined });
+}
+
+/**
+ * A song as a lookup or a tag names it, held to what a file may say of one: a field that is too long
+ * is left out, or the song could be written here and not read back. Null when nothing is left.
+ */
+function usable(song: SongIdentity): SongIdentity | null {
+  const read = readSong({
+    ...song,
+    title: word(song.title, MAX_NAME) ?? '',
+    artist: word(song.artist, MAX_NAME) ?? '',
+    album: word(song.album, MAX_NAME) ?? '',
+  } as Json);
+  return typeof read === 'string' ? null : read;
 }
 
 function languageSaid(corrections: Corrections, song: SongIdentity): Chosen | null {
@@ -498,7 +533,8 @@ function languageSaid(corrections: Corrections, song: SongIdentity): Chosen | nu
 
 /** The language corrections give a song, null inside for "taken back", or null when they say nothing. */
 export function correctedLanguage(store: Store, song: SongIdentity): Chosen | null {
-  return languageSaid(heldCorrections(store), song);
+  const known = usable(song);
+  return known && languageSaid(heldCorrections(store), known);
 }
 
 /**
@@ -511,22 +547,23 @@ export function uploadCorrections(
   store: Store,
   incoming: Corrections,
   apply: boolean,
-): MergeReport | { error: string } {
+): UploadReport | { error: string } {
   const held = toChange(store);
+  const before = writeCorrections(held);
   for (const tag of store.languageTags()) {
     const song = ofTag(tag);
-    if (!incoming.songs.matching(song).some((entry) => entry.language)) continue;
+    if (!song || !incoming.songs.matching(song).some((entry) => entry.language)) continue;
     const entry = held.songs.entryFor(song);
     const tagged = { language: tag.language, at: tag.taggedAt };
     if (newer(entry.language, tagged)) entry.language = tagged;
   }
 
   const report = mergeCorrections(held, incoming);
-  if (Buffer.byteLength(writeCorrections(held)) > CORRECTIONS_MAX_BYTES) {
-    return { error: 'with that file there would be more corrections than the app will read' };
-  }
-  if (apply) save(store, held);
-  return report;
+  const after = writeCorrections(held);
+  if (Buffer.byteLength(after) > CORRECTIONS_MAX_BYTES) return { error: new CorrectionsFull().message };
+  const changed = after !== before;
+  if (apply && changed) save(store, held);
+  return { ...report, changed };
 }
 
 /** Later than what it replaces, even when that came from a phone whose clock runs ahead. */
@@ -546,11 +583,12 @@ export function noteTaggedLanguage(
   wasTagged: boolean,
   now = Date.now(),
 ): number {
+  const known = usable(song);
   const said = correctedLanguage(store, song);
-  if (!said && !(language === null && wasTagged)) return now;
+  if (!known || (!said && !(language === null && wasTagged))) return now;
   const at = after(said ?? undefined, now);
   const corrections = toChange(store);
-  corrections.songs.entryFor(song).language = { language, at };
+  corrections.songs.entryFor(known).language = { language, at };
   save(store, corrections);
   return at;
 }

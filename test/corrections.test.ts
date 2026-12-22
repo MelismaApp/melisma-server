@@ -3,8 +3,10 @@ import { after, before, beforeEach, test } from 'node:test';
 import type { AddressInfo } from 'node:net';
 
 import {
+  CorrectionsFull,
   heldCorrections,
   isSameSong,
+  listCorrections,
   mergeCorrections,
   readCorrections,
   takeBack,
@@ -32,6 +34,8 @@ const EXPORT =
   '{"format":"melisma-corrections","version":1,"exportedAt":1797907994555,"songs":[{"title":"後來","artist":"劉若英","album":"我等你","durationMs":341400,"isrc":"TWA450375616","readings":[{"language":"zh","text":"了","from":"le","reading":null,"line":"36fdeb1e49599f6a","position":7,"at":1797907708230}]}],"everywhere":[{"language":"zh","text":"爱","from":"ài","reading":"āi","at":1797907683398}]}';
 
 type Item = Record<string, unknown>;
+const songRefOf = (store: Store, title: string) =>
+  (listCorrections(store) as { songs: Array<{ ref: string; title: string }> }).songs.find((song) => song.title === title)!.ref;
 const file = (songs: unknown, everywhere: unknown = [], extra: Item = {}) =>
   JSON.stringify({ format: 'melisma-corrections', version: 1, songs, everywhere, ...extra });
 
@@ -170,14 +174,15 @@ test('a reading is spelled in any of the three romanizations', () => {
   }
 });
 
-test('songs are told apart by what is certain, then by name and length', () => {
+test('a song is known by either id, or by its name and length', () => {
   const base: SongIdentity = { title: 'A Song', artist: 'Someone', album: '', durationMs: 200_000, spotifyId: SP1, isrc: ISRC };
   const bare: SongIdentity = { title: ' a song', artist: 'SOMEONE ', album: '', durationMs: 203_000 };
   assert.equal(isSameSong(base, bare), true);
   assert.equal(isSameSong(base, { ...bare, durationMs: 203_001 }), false, 'another version');
   assert.equal(isSameSong(base, { ...bare, durationMs: 0 }), true, 'a length nobody knows');
-  assert.equal(isSameSong(base, { ...base, spotifyId: SP2, isrc: undefined }), false, 'two Spotify ids are two songs');
-  assert.equal(isSameSong(base, { ...base, spotifyId: SP2 }), true, 'unless they are one recording');
+  assert.equal(isSameSong(base, { ...base, spotifyId: SP2, isrc: 'TWA000000001' }), true, 'a single and its album, or a reissue');
+  assert.equal(isSameSong(base, { ...bare, title: 'another name', spotifyId: SP1 }), true, 'one Spotify id');
+  assert.equal(isSameSong(base, { ...bare, title: '', artist: '', spotifyId: SP2 }), false, 'another id, and nothing else to go by');
   assert.equal(isSameSong({ ...bare, title: '' }, { ...bare, title: '' }), false, 'no name is not a name in common');
 });
 
@@ -220,11 +225,12 @@ test('merging settles', () => {
   // Each file knowing some of what is true of a song. Two of these are versions with one name.
   type Real = readonly [string, number, string?, string?];
   const songs: Real[] = [['a', 200_000, SP1, ISRC], ['a', 260_000, SP2, 'TWA000000001'], ['b', 200_000]];
-  // The first again on another release, which only its ids tell apart.
+  // The first again on another release, with ids of its own. Only one of each is kept, so this is of
+  // songs that have their names, as the app writes them; one known by an id alone may be left apart.
   const releases: Real[] = [...songs, ['a', 201_000, '1'.repeat(22), 'TWA000000003']];
-  const known = (from: Real[]) => () => {
+  const known = (from: Real[], always: boolean) => () => {
     const [title, durationMs, spotifyId, isrc] = pick(from);
-    const named = !isrc || pick([true, true, false]);
+    const named = always || !isrc || pick([true, true, false]);
     return {
       ...(named ? { title, artist: 'x', durationMs: durationMs + pick([-1_000, 0, 1_000]) } : {}),
       ...(!named || pick([true, false]) ? { spotifyId } : {}),
@@ -232,14 +238,14 @@ test('merging settles', () => {
     };
   };
 
-  for (const [identity, twice, all] of [[anything, false, false], [known(releases), true, false], [known(songs), true, true]] as const) {
+  for (const [identity, consistent] of [[anything, false], [known(releases, true), true], [known(songs, false), true]] as const) {
     for (let round = 0; round < 300; round++) {
       const files = [1, 2, 3].map(() => file(Array.from({ length: pick([1, 2, 4]) }, () => ({ ...identity(), ...said() }))));
       const held = read(file([]));
       for (const next of files) {
         mergeCorrections(held, read(next));
         const once = writeCorrections(held);
-        if (!twice) continue;
+        if (!consistent) continue;
         const { counts } = mergeCorrections(held, read(next));
         assert.deepEqual([counts.new, counts.newer], [0, 0], `the same file again: ${next}`);
         assert.equal(writeCorrections(held), once, next);
@@ -248,7 +254,7 @@ test('merging settles', () => {
       assert.equal(writeCorrections(read(settled)), settled, 'and it reads back as it was written');
       const entries = [...held.songs].map((entry) => entry.song);
       for (const a of entries) for (const b of entries) assert.ok(a === b || !isSameSong(a, b), 'no song twice');
-      if (!all) continue;
+      if (!consistent) continue;
       for (const next of files) mergeCorrections(held, read(next));
       assert.equal(writeCorrections(held), settled, `every file again: ${files.join('\n')}`);
     }
@@ -373,6 +379,7 @@ test('an upload is described before it is made, and only then changes anything',
   const next = file([song({ language: { language: 'zh', at: 6 }, readings: [fix('lē', 4)], lines: [{ line: LINE, language: 'nan', at: 1 }] }), 7]);
   await upload(older);
   const expected = {
+    changed: true,
     counts: { new: 1, newer: 1, unchanged: 0, older: 1, skipped: 1 },
     changes: [
       { outcome: 'newer', song: { title: '一首歌', artist: '某人' }, what: 'language', before: 'nan', after: 'zh' },
@@ -405,6 +412,49 @@ test('together they may not outgrow what the app will read', () => {
   for (const apply of [false, true]) assert.ok('error' in uploadCorrections(store, half('b'), apply));
   assert.equal(store.correctionsEtag(), etag);
   store.close();
+});
+
+/** What is served, filled to just under `bytes`, with a song whose lines grow by about 4 KB when taken back. */
+function filled(bytes: number): string {
+  const lines = Array.from({ length: 400 }, (_, index) => ({ line: index.toString(16).padStart(16, '0'), language: 'nan', at: 1 }));
+  const row = (index: number) => ({ title: `song ${String(index).padStart(6, '0')}`, artist: 'x'.repeat(400), language: { language: 'nan', at: 1 } });
+  const each = JSON.stringify(row(0)).length + 1;
+  const start = file([{ title: 'grows', artist: 'x', lines }]).length;
+  return file([{ title: 'grows', artist: 'x', lines }, ...Array.from({ length: Math.floor((bytes - start) / each) }, (_, index) => row(index))]);
+}
+
+const APP_READS = 8 * 1024 * 1024;
+
+test('taking back may use the room an upload may not, and never more than the app will read', () => {
+  const store = new Store(':memory:');
+  store.saveCorrections(filled(8_002_000), 'past what an upload may leave');
+  assert.ok(Buffer.byteLength(store.corrections()!.document) > 8_000_000);
+  assert.equal(takeBack(store, { song: songRefOf(store, 'grows'), what: 'all' }), 400);
+
+  store.saveCorrections(filled(APP_READS), 'full');
+  const full = store.corrections()!.document;
+  assert.throws(() => takeBack(store, { song: songRefOf(store, 'grows'), what: 'all' }), CorrectionsFull);
+  assert.equal(store.corrections()!.document, full, 'and nothing was stored');
+  store.close();
+});
+
+test('a tag that could not be written beside the corrections is not made, and says why', async () => {
+  await tag('nan', { title: 'x', artist: 'y'.repeat(499), album: 'z'.repeat(499), spotifyId: SP1 });
+  app.store.saveCorrections(filled(APP_READS), 'full');
+  const refused = await tag(null, { title: 'x', artist: 'y'.repeat(499), album: 'z'.repeat(499), spotifyId: SP1 });
+  assert.equal(refused.status, 507);
+  assert.match(((await refused.json()) as { error: string }).error, /more corrections than the app will read/);
+  assert.equal(app.store.languageTags().length, 1);
+});
+
+test('an upload that changes only what is served can still be added', async () => {
+  // Older than the tag, so nothing in it is new; but the tag then has to be in what phones are given.
+  await tag('yue');
+  const preview = (await (await upload(said('nan', 5), true)).json()) as { changed: boolean; counts: Item };
+  assert.deepEqual([preview.changed, preview.counts.new, preview.counts.newer, preview.counts.older], [true, 0, 0, 1]);
+  await upload(said('nan', 5));
+  assert.equal(((await served()).songs[0]!.language as Item).language, 'yue');
+  assert.equal(((await (await upload(said('nan', 5), true)).json()) as { changed: boolean }).changed, false);
 });
 
 test('nothing done to a track’s lyrics reaches its corrections', async () => {
@@ -453,6 +503,16 @@ test('taking one back stores that it was, so no older file returns it', async ()
   assert.ok(gone!.readings!.every((r) => r.reading === null));
 });
 
+test('the latest an upload may say can still be taken back', async () => {
+  const latest = 8_640_000_000_000_000;
+  await upload(file([], [fix('liǎo', latest), fix('lē', latest + 1, { text: '著' }), fix('lē', Number.MAX_SAFE_INTEGER, { text: '著' })]));
+  assert.equal((await served()).everywhere.length, 1, 'and nothing later is taken');
+  await back({ song: null, what: 'all' });
+  await upload(file([], [fix('liǎo', latest)]));
+  assert.deepEqual((await served()).everywhere.map((r) => [r.reading, r.at]), [[null, latest + 1]]);
+  assert.equal((await listed()).everywhere[0]!.reading, null, 'read back as it was written');
+});
+
 test('taking back beats a choice from a phone whose clock runs ahead', async () => {
   const ahead = Date.now() + 90 * 86_400_000;
   const all = file([], [fix('liǎo', ahead)]);
@@ -489,6 +549,14 @@ test('a language from a file is told on a lookup and the extras, however the son
   assert.equal(await languageHeader({ title: '一首歌', artist: '某人', durationMs: 260_000 }), null);
   const extras = (await (await admin(`/v1/extras?${new URLSearchParams({ title: 'x', isrc: ISRC })}`)).json()) as Item;
   assert.deepEqual([extras.language, extras.languageSource], ['nan', 'tagged']);
+});
+
+test('a correction made on the single reaches the album, which has a Spotify id of its own', async () => {
+  await upload(said('nan', 5));
+  assert.equal(await languageHeader({ ...TRACK, spotifyId: SP2 }), 'nan');
+  await upload(file([{ ...TRACK, spotifyId: SP2, language: { language: 'zh', at: 6 } }]));
+  assert.equal((await served()).songs.length, 1);
+  assert.equal(await languageHeader(), 'zh');
 });
 
 test('the later of a tag and a correction stands, and the two then agree', async () => {
@@ -528,6 +596,19 @@ test('a tag cleared stays cleared when an older file still has the language', as
   await upload(said('nan', 5));
   assert.equal(await languageHeader(), null);
   assert.equal(((await served()).songs[0]!.language as Item).language, null);
+});
+
+test('a tag whose names are longer than a file may hold does not cost the song its corrections', async () => {
+  await upload(file([{ spotifyId: SP1, language: { language: 'nan', at: 5 }, readings: [fix('liǎo', 5)] }]));
+  await tag('zh', { ...TRACK, album: 'x'.repeat(501) });
+  const { songs } = await served();
+  assert.equal(songs.length, 1);
+  assert.deepEqual([(songs[0]!.language as Item).language, songs[0]!.album, songs[0]!.title], ['zh', undefined, '一首歌']);
+  const again = readCorrections(JSON.stringify(await served()));
+  assert.ok('skipped' in again && again.skipped.length === 0, 'all of it reads back');
+  assert.equal(songs[0]!.readings!.length, 1);
+  await tag(null, { ...TRACK, title: 'y'.repeat(501), spotifyId: SP2 });
+  assert.equal((await served()).songs.length, 1);
 });
 
 test('a language taken back in a file clears the tag', async () => {

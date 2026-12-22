@@ -30,6 +30,7 @@ import { cacheKey, isrcFrom, spotifyIdFrom, type TrackQuery } from './match.ts';
 import { isLanguage, languageOf, LANGUAGES } from './language.ts';
 import {
   correctedLanguage,
+  CorrectionsFull,
   CORRECTIONS_MAX_BYTES,
   listCorrections,
   noteTaggedLanguage,
@@ -131,6 +132,7 @@ export function start(
   };
   const server = createServer((request, response) => {
     handle(app, request, response).catch((error: unknown) => {
+      if (error instanceof CorrectionsFull && !response.headersSent) return send(response, 507, { error: error.message });
       const message = error instanceof Error ? error.message : String(error);
       app.store.log('error', null, `unhandled: ${message}`);
       if (!response.headersSent) send(response, 500, { error: 'internal error' });
@@ -343,6 +345,7 @@ async function handle(app: App, request: IncomingMessage, response: ServerRespon
       }
       return send(response, 200, {
         counts: { ...report.counts, skipped: read.skipped.length },
+        changed: report.changed,
         // Enough to look over; the counts are of everything.
         changes: report.changes.slice(0, 200),
         skipped: read.skipped.slice(0, 50),

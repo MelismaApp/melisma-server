@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
 import type { AddressInfo } from 'node:net';
 
 import { createApp, start, type App } from '../src/server.ts';
@@ -31,6 +31,10 @@ after(() => {
   server.close();
   app.store.close();
 });
+
+// A cleared tag is remembered as a correction, which reaches a song by its name as well. Not here:
+// these are about tags alone.
+beforeEach(() => app.store.saveCorrections('', ''));
 
 const ID = '4uLU6hMCjMI75M1A2tKUQC';
 const OTHER_RELEASE = '7qiZfU4dY1lWllzX7mPBI3';

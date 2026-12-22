@@ -339,11 +339,14 @@ still matches it, or `404` when nothing has been uploaded. The rest is the admin
 - **The same item**: for `lines`, the song and `line`. For `readings`, the song or `everywhere`,
   `language`, `text` in Simplified, then `line` and `position`, or with no line `from` when `text` is
   one character.
-- **The same song**: by `isrc`, else by `spotifyId` when both have one, else by title and artist
-  ignoring case, with lengths within three seconds or one unknown. Entries found to be one song become
-  one, each filling in what the other lacks. A name that fits two is taken as the first held.
-- **The upload is not trusted.** At most 8 MB, and no more held than that. Every value is checked, an
-  item that makes no sense is skipped and named in the preview, and a `version` above 1 is refused.
+- **The same song**: by `isrc`, by `spotifyId`, or by title and artist ignoring case, with lengths
+  within three seconds or one unknown. Any one is enough, and ids that differ do not make two songs: a
+  single and its album have a Spotify id each and are sung the same. Entries found to be one song
+  become one, each filling in what the other lacks. A name that fits two is taken as the first held.
+- **The upload is not trusted.** Every value is checked, an item that makes no sense is skipped and
+  named in the preview, and a `version` above 1 is refused. An `at` past 8640000000000000 is skipped.
+- **Never more than the app reads.** An upload is at most 8,000,000 bytes and leaves no more than that
+  held; taking back and tagging may use the rest of the app's 8 MiB, and past it are refused with `507`.
 - **Kept apart from the lyrics**, in a table of its own: a re-lookup, a re-merge, a version bump or
   "Forget everything" leaves them. `make backup` includes them. There are no lyrics in them.
 

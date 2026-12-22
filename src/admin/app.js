@@ -2093,8 +2093,12 @@ const CORRECTIONS_SHOWN = 100;
 const languageName = (language) => (language ? (LANGUAGE_NAMES[language] ?? language) : 'none');
 
 function forgetUpload() {
-  correctionsUpload = null;
   $('#corrections-file').value = '';
+  clearUpload();
+}
+
+function clearUpload() {
+  correctionsUpload = null;
   $('#corrections-apply').hidden = true;
   $('#corrections-cancel').hidden = true;
   $('#corrections-preview').replaceChildren();
@@ -2122,12 +2126,19 @@ function beforeChange(change) {
 
 function showUpload(report) {
   const changing = report.counts.new + report.counts.newer;
-  $('#corrections-apply').hidden = changing === 0;
+  $('#corrections-apply').hidden = !report.changed;
   $('#corrections-cancel').hidden = false;
   $('#corrections-preview').replaceChildren(
     ...[
       el('div', { class: 'desc', style: 'margin-top: 10px', text: `${correctionsSummary(report)}.` }),
-      changing === 0 ? el('div', { class: 'desc', text: 'Nothing here that is not already held.' }) : null,
+      changing === 0
+        ? el('div', {
+            class: 'desc',
+            text: report.changed
+              ? 'Nothing here is newer than what is held, but adding it still updates what phones are given.'
+              : 'Nothing here that is not already held.',
+          })
+        : null,
       report.changes.length > 0
         ? el('table', { style: 'margin-top: 10px' }, [
             el('thead', {}, [
@@ -2255,14 +2266,19 @@ function renderCorrections() {
 $('#corrections-search').addEventListener('input', renderCorrections);
 
 $('#corrections-file').addEventListener('change', async () => {
+  // At once, so the button never adds a file other than the one named beside it.
+  clearUpload();
   const file = $('#corrections-file').files[0];
-  if (!file) return forgetUpload();
+  if (!file) return;
+  const chosen = () => $('#corrections-file').files[0] === file;
   try {
     const text = await file.text();
     const report = await api('/admin/api/corrections/preview', { method: 'POST', body: text });
+    if (!chosen()) return;
     correctionsUpload = text;
     showUpload(report);
   } catch (error) {
+    if (!chosen()) return;
     forgetUpload();
     toast(error.message, true);
   }
@@ -2271,10 +2287,11 @@ $('#corrections-file').addEventListener('change', async () => {
 $('#corrections-cancel').addEventListener('click', forgetUpload);
 
 $('#corrections-apply').addEventListener('click', async () => {
-  if (correctionsUpload === null) return;
+  const adding = correctionsUpload;
+  if (adding === null) return;
   try {
-    const report = await api('/admin/api/corrections', { method: 'POST', body: correctionsUpload });
-    forgetUpload();
+    const report = await api('/admin/api/corrections', { method: 'POST', body: adding });
+    if (correctionsUpload === adding) forgetUpload();
     toast(`Corrections: ${correctionsSummary(report)}`);
   } catch (error) {
     toast(error.message, true);
