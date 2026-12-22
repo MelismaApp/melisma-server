@@ -34,6 +34,24 @@ export interface TrackQuery {
   playerId?: PlayerId;
 }
 
+/**
+ * The ids a caller names a track by, checked where they arrive.
+ *
+ * A Spotify id is spliced into URL paths that are requested with the server's own Spotify token, so
+ * one like `../../something` would have it fetch an arbitrary path and file the reply as this
+ * track's extras. Anything not shaped like the id is dropped, and the lookup falls back to the name.
+ * An ISRC is printed with hyphens now and then, so those are removed before it is checked.
+ */
+export function spotifyIdFrom(value: unknown): string | undefined {
+  const id = typeof value === 'string' ? value.trim() : '';
+  return /^[0-9A-Za-z]{22}$/.test(id) ? id : undefined;
+}
+
+export function isrcFrom(value: unknown): string | undefined {
+  const isrc = typeof value === 'string' ? value.trim().replace(/-/g, '').toUpperCase() : '';
+  return /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(isrc) ? isrc : undefined;
+}
+
 /** UPCs arrive zero-padded to 12, 13 or 14 digits depending on who reports them. */
 export function sameUpc(a: string | null | undefined, b: string | null | undefined): boolean {
   const bare = (value: string) => value.trim().replace(/^0+/, '');

@@ -22,18 +22,24 @@ export function isLanguage(value: unknown): value is Language {
 /**
  * What the server knows about a track's language, or null for unknown.
  *
- * The admin's tag, on this key or on another key for the same recording (by ISRC), and otherwise
- * the Hokkien detector over the lyrics: `document` when the caller has it, else the cached one. The
- * detector only ever says Hokkien; a song it does not flag is unknown, not Mandarin.
+ * What somebody said, and otherwise the Hokkien detector over the lyrics: `document` when the caller
+ * has it, else the cached one. The detector only ever says Hokkien; a song it does not flag is
+ * unknown, not Mandarin.
+ *
+ * Said in either of two ways, the later standing: the admin's tag, on this key or on another key for
+ * the same recording (by ISRC), or `corrected`, from an uploaded corrections file. Its null language is
+ * a choice taken back, which leaves the detector to decide.
  */
 export function languageOf(
   store: Store,
   key: string,
   isrc?: string | null,
   document?: LyricsDocument | null,
+  corrected?: { language: Language | null; at: number } | null,
 ): { language: Language; source: LanguageSource } | null {
   const tag = store.languageTag(key, isrc);
-  if (tag) return { language: tag.language, source: 'tagged' };
+  const said = corrected && (!tag || corrected.at > tag.taggedAt) ? corrected : tag;
+  if (said?.language) return { language: said.language, source: 'tagged' };
   const lines = (document ?? cachedDocument(store, key))?.lines.map((line) => line.text) ?? [];
   return lines.length > 0 && isHokkien(lines) ? { language: 'nan', source: 'detected' } : null;
 }

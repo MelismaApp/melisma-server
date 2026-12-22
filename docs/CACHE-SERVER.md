@@ -171,6 +171,8 @@ exactly as it sends the admin key, as `Authorization: Bearer`, so nothing on the
 - **What it sees** is only the tracks asked for with it. The cache stays shared; a `requests` table
   records who asked for which key, and the library, an entry and its raw bodies are filtered by it.
   A track the user did not ask for is a `404`, so the answer says nothing about what else is cached.
+  The one exception is `GET /v1/corrections`, which is the same whole set for everybody and so names
+  every song somebody has corrected.
 - **What counts as asked** is a lookup made with a key, or from the local network without one. A
   page session is somebody looking, so the page's own lookups (a TTML download) are not recorded.
   Admin-key lookups are recorded too, as user 0, which is what **Recently asked** sorts by.
@@ -291,6 +293,64 @@ GET /admin/api/languages   →  {tags: [{key, language, isrc, spotifyId, title, 
   4.0 data (see `NOTICE.txt` there), not AGPL code.
 - **The export** is `GET /admin/api/languages`, with the names and ids each tag was made on, for
   contributing upstream.
+
+## Corrections
+
+What listeners have said about how songs are read: a song's language, lines in another, and how
+particular characters are said. The app exports them to a file (**Language → Export my
+corrections**), the file is uploaded under **Corrections** on the admin page, and every phone fetches
+the merged set. The app never sends them itself. The app's own
+[contract](https://github.com/MelismaApp/melisma/blob/main/docs/CACHE-SERVER.md#corrections) is the
+source of truth; this is the server's half.
+
+```
+GET  /v1/corrections                   (as a lookup: any key, or none from the local network when that is on)
+POST /admin/api/corrections/preview    the file: what it would change
+POST /admin/api/corrections            the file: merge it
+GET  /admin/api/corrections            what is held, for the page
+POST /admin/api/corrections/take-back  {song, what: "language"|"line"|"reading"|"all", item?}
+```
+
+`GET /v1/corrections` answers `200` with the file below and an `ETag`, `304` when `If-None-Match`
+still matches it, or `404` when nothing has been uploaded. The rest is the admin's alone.
+
+```json
+{
+  "format": "melisma-corrections", "version": 1,
+  "songs": [{
+    "title": "…", "artist": "…", "album": "…", "durationMs": 214000, "spotifyId": "…", "isrc": "…",
+    "language": { "language": "nan", "at": 1797800000000 },
+    "lines": [{ "line": "6239d7762c25f04f", "language": "zh", "at": 1797800000000 }],
+    "readings": [
+      { "language": "zh", "text": "了", "from": "le", "reading": "liǎo", "at": 1797800000000 },
+      { "language": "zh", "text": "了", "from": "le", "reading": "liǎo",
+        "line": "6239d7762c25f04f", "position": 3, "at": 1797800000000 }
+    ]
+  }],
+  "everywhere": [{ "language": "zh", "text": "著", "from": "zhe", "reading": "zhuó", "at": 1797800000000 }]
+}
+```
+
+- **Merged item by item, the later `at` standing**, and what is held on a tie. `at` is when the
+  choice was made, so the same file again changes nothing and an old file undoes nothing.
+- **`null` is the choice to have none**, stored and served like any other. Taking one back on the
+  page stores that too, later than what it replaces: an item merely removed would return with the next
+  file or phone that still had it.
+- **The same item**: for `lines`, the song and `line`. For `readings`, the song or `everywhere`,
+  `language`, `text` in Simplified, then `line` and `position`, or with no line `from` when `text` is
+  one character.
+- **The same song**: by `isrc`, else by `spotifyId` when both have one, else by title and artist
+  ignoring case, with lengths within three seconds or one unknown. Entries found to be one song become
+  one, each filling in what the other lacks. A name that fits two is taken as the first held.
+- **The upload is not trusted.** At most 8 MB, and no more held than that. Every value is checked, an
+  item that makes no sense is skipped and named in the preview, and a `version` above 1 is refused.
+- **Kept apart from the lyrics**, in a table of its own: a re-lookup, a re-merge, a version bump or
+  "Forget everything" leaves them. `make backup` includes them. There are no lyrics in them.
+
+A song's `language` here and a tag from `PUT /v1/language` are the same choice made two ways, so the
+later stands for both: the `X-Lyrics-Language` header, the extras and this file say the same thing. An
+upload is weighed against the time a song was tagged, a later correction updates or clears the tag, and
+a tag set or cleared later is written here when a correction speaks for that song.
 
 ## Asking the server about itself
 

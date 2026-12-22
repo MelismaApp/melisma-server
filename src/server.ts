@@ -26,8 +26,19 @@ import { testSources, TEST_TRACK } from './selftest.ts';
 import { backfillCanvas, backfillIsrc, canvasBackfillProgress } from './harvest.ts';
 import { parseTtml, writeTtml } from './format/ttml.ts';
 import { parseLrc, writePlainText } from './format/lrc.ts';
-import { cacheKey, type TrackQuery } from './match.ts';
+import { cacheKey, isrcFrom, spotifyIdFrom, type TrackQuery } from './match.ts';
 import { isLanguage, languageOf, LANGUAGES } from './language.ts';
+import {
+  correctedLanguage,
+  CORRECTIONS_MAX_BYTES,
+  listCorrections,
+  noteTaggedLanguage,
+  readCorrections,
+  takeBack,
+  uploadCorrections,
+  type SongIdentity,
+  type TakeBack,
+} from './corrections.ts';
 import { parsePlayerId, withPlayerIsrc } from './playerId.ts';
 import { creditsOf, parseAttribution, sourceLabel, SPICY_LYRICS_URL } from './providers/spicylyrics.ts';
 import {
@@ -268,7 +279,14 @@ async function handle(app: App, request: IncomingMessage, response: ServerRespon
       if (language !== null && !isLanguage(language)) {
         return send(response, 400, { error: `language must be one of ${LANGUAGES.join(', ')}, or null` });
       }
-      app.store.tagLanguage(cacheKey(track), language, track);
+      const key = cacheKey(track);
+      const at = noteTaggedLanguage(
+        app.store,
+        { ...track, isrc: track.isrc ?? app.store.isrcFor(key) ?? undefined },
+        language,
+        app.store.languageTag(key, track.isrc) !== null,
+      );
+      app.store.tagLanguage(key, language, track, at);
       app.store.log(
         'info',
         null,
@@ -280,6 +298,72 @@ async function handle(app: App, request: IncomingMessage, response: ServerRespon
 
     case 'GET /admin/api/languages':
       return send(response, 200, { tags: app.store.languageTags() });
+
+    case 'GET /v1/corrections': {
+      const held = app.store.corrections();
+      if (!held) return send(response, 404, { error: 'no corrections have been uploaded' });
+      const etag = `"${held.etag}"`;
+      // Compared weakly: a proxy that compresses the answer hands the tag on as W/"…".
+      const known = String(request.headers['if-none-match'] ?? '')
+        .split(',')
+        .map((tag) => tag.trim().replace(/^W\//, ''));
+      const headers = { ETag: etag, 'Cache-Control': 'private, no-cache' };
+      if (known.includes(etag)) {
+        response.writeHead(304, headers);
+        return void response.end();
+      }
+      response.writeHead(200, {
+        ...headers,
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(held.document),
+      });
+      return void response.end(held.document);
+    }
+
+    case 'GET /admin/api/corrections':
+      return send(response, 200, listCorrections(app.store));
+
+    // The same file twice: once to be told what it would change, then to have it done.
+    case 'POST /admin/api/corrections/preview':
+    case 'POST /admin/api/corrections': {
+      const text = await readText(request, CORRECTIONS_MAX_BYTES);
+      if (text === null) return send(response, 413, { error: 'that file is larger than the 8 MB the app will read' });
+      const read = readCorrections(text);
+      if ('error' in read) return send(response, 400, read);
+      const apply = route === 'POST /admin/api/corrections';
+      const report = uploadCorrections(app.store, read.corrections, apply);
+      if ('error' in report) return send(response, 400, report);
+      if (apply) {
+        app.store.log(
+          'info',
+          null,
+          `corrections uploaded: ${report.counts.new} new, ${report.counts.newer} newer, ` +
+            `${report.counts.unchanged} unchanged, ${report.counts.older} older, ${read.skipped.length} skipped`,
+        );
+      }
+      return send(response, 200, {
+        counts: { ...report.counts, skipped: read.skipped.length },
+        // Enough to look over; the counts are of everything.
+        changes: report.changes.slice(0, 200),
+        skipped: read.skipped.slice(0, 50),
+      });
+    }
+
+    case 'POST /admin/api/corrections/take-back': {
+      const body = await readJson<Partial<TakeBack>>(request);
+      const { song, what, item } = body ?? {};
+      if (
+        (song !== null && typeof song !== 'string') ||
+        !(['language', 'line', 'reading', 'all'] as const).includes(what as never) ||
+        (item !== undefined && typeof item !== 'string')
+      ) {
+        return send(response, 400, { error: 'need a song and what to take back' });
+      }
+      const taken = takeBack(app.store, { song, what: what!, item });
+      if (taken === 0) return send(response, 404, { error: 'that is not held any more; reload the page' });
+      app.store.log('info', null, `took back ${taken} correction${taken === 1 ? '' : 's'}`);
+      return send(response, 200, { taken });
+    }
 
     case 'GET /v1/extras':
       return readExtras(app, url, response);
@@ -578,7 +662,13 @@ async function handle(app: App, request: IncomingMessage, response: ServerRespon
       return send(response, 200, {
         key,
         asked,
-        language: languageOf(app.store, key),
+        language: languageFor(app, key, {
+          title: entry?.title || extras?.title || asked?.title || '',
+          artist: entry?.artist || extras?.artist || asked?.artist || '',
+          album: entry?.album || '',
+          durationMs: entry?.durationMs || asked?.durationMs || 0,
+          spotifyId: key.startsWith('sp:') ? key.slice(3) : (entry?.spotifyId ?? undefined),
+        }),
         entry: entry ? { ...entry, merged: undefined, fallback: undefined } : null,
         merged: withoutSpicyWords(parseMerged(entry?.merged)),
         extras,
@@ -665,6 +755,12 @@ async function handle(app: App, request: IncomingMessage, response: ServerRespon
 
 // ---- the app-facing lookup ------------------------------------------------
 
+/** `languageOf`, with what an uploaded corrections file says about the song. */
+function languageFor(app: App, key: string, song: SongIdentity, document?: MergedDocument | null) {
+  const isrc = song.isrc ?? app.store.isrcFor(key) ?? undefined;
+  return languageOf(app.store, key, isrc, document, correctedLanguage(app.store, { ...song, isrc }));
+}
+
 /** The track with its player id resolved to an ISRC, where it had one. See `src/playerId.ts`. */
 function identified(app: App, track: TrackQuery, options: { network?: boolean } = {}): Promise<TrackQuery> {
   return withPlayerIsrc(
@@ -710,7 +806,7 @@ async function lyrics(
   }
 
   // Headers, because `format=ttml` has no envelope to put it in. On a miss too: a tag is still true.
-  const language = languageOf(app.store, resolution.key, track.isrc, document);
+  const language = languageFor(app, resolution.key, track, document);
   if (language) {
     response.setHeader('X-Lyrics-Language', language.language);
     response.setHeader('X-Lyrics-Language-Source', language.source);
@@ -1079,24 +1175,6 @@ function describeProvider(app: App) {
   });
 }
 
-/**
- * The ids a caller names a track by, checked where they arrive.
- *
- * A Spotify id is spliced into URL paths that are requested with the server's own Spotify token, so
- * one like `../../something` would have it fetch an arbitrary path and file the reply as this
- * track's extras. Anything not shaped like the id is dropped, and the lookup falls back to the name.
- * An ISRC is printed with hyphens now and then, so those are removed before it is checked.
- */
-function spotifyIdFrom(value: unknown): string | undefined {
-  const id = typeof value === 'string' ? value.trim() : '';
-  return /^[0-9A-Za-z]{22}$/.test(id) ? id : undefined;
-}
-
-function isrcFrom(value: unknown): string | undefined {
-  const isrc = typeof value === 'string' ? value.trim().replace(/-/g, '').toUpperCase() : '';
-  return /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(isrc) ? isrc : undefined;
-}
-
 function trackFromParams(params: URLSearchParams): TrackQuery | null {
   const title = (params.get('title') ?? '').trim();
   if (!title) return null;
@@ -1125,7 +1203,7 @@ async function readExtras(app: App, url: URL, response: ServerResponse): Promise
   const track = await identified(app, asked);
   const key = cacheKey(track);
   const held = app.store.extras(key);
-  const language = languageOf(app.store, key, track.isrc);
+  const language = languageFor(app, key, track);
   // An ISRC the server worked out from the player's id is an answer in itself: the app re-asks by it.
   const learned = !asked.isrc && track.isrc;
   if (!held && !language && !learned) return void send(response, 404, { error: 'nothing held for this track' });
@@ -1252,6 +1330,7 @@ const LIBRARY_MISSING = [
  */
 const LOCAL_ROUTES = new Set([
   'GET /v1/lyrics',
+  'GET /v1/corrections',
   'GET /v1/health',
   'GET /v1/extras',
   'GET /v1/status',
@@ -1334,6 +1413,21 @@ function cookie(request: IncomingMessage, name: string): string | null {
     if (key === name) return rest.join('=');
   }
   return null;
+}
+
+/**
+ * The body as text, or null when it is over `limit`. The rest of one that is gets read and dropped:
+ * answering while it is still being sent can reach the sender as a broken connection, not a reason.
+ */
+async function readText(request: IncomingMessage, limit: number): Promise<string | null> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += (chunk as Buffer).length;
+    if (size <= limit) chunks.push(chunk as Buffer);
+    else chunks.length = 0;
+  }
+  return size > limit ? null : Buffer.concat(chunks).toString('utf8');
 }
 
 async function readJson<T>(request: IncomingMessage): Promise<T | null> {

@@ -107,6 +107,8 @@ $('#logout').addEventListener('click', async () => {
   $('#entry-detail').replaceChildren();
   $('#user-new-key').value = '';
   $('#user-new').hidden = true;
+  forgetUpload();
+  $('#corrections-list').replaceChildren();
   logStream?.close();
   logStream = null;
   showLogin();
@@ -131,6 +133,7 @@ function selectTab(name) {
   if (name === 'tokens') void loadRefresh();
   if (name === 'log') startLog();
   if (name === 'users') void loadUsers();
+  if (name === 'corrections') void loadCorrections();
 }
 
 // ---- sources --------------------------------------------------------------
@@ -2078,6 +2081,206 @@ async function refreshCounters() {
 $('#log-level').addEventListener('change', () => void refreshLog());
 $('#log-search').addEventListener('input', debounce(() => void refreshLog(), 250));
 
+
+// ---- corrections ------------------------------------------------------------
+
+/** The file chosen, held until it is added or let go: the server is shown it once to say what it would do. */
+let correctionsUpload = null;
+let corrections = { songs: [], everywhere: [] };
+
+const CORRECTIONS_SHOWN = 100;
+
+const languageName = (language) => (language ? (LANGUAGE_NAMES[language] ?? language) : 'none');
+
+function forgetUpload() {
+  correctionsUpload = null;
+  $('#corrections-file').value = '';
+  $('#corrections-apply').hidden = true;
+  $('#corrections-cancel').hidden = true;
+  $('#corrections-preview').replaceChildren();
+}
+
+function correctionsSummary({ counts }) {
+  return ['new', 'newer', 'unchanged', 'older', 'skipped'].map((name) => `${counts[name]} ${name}`).join(', ');
+}
+
+/** What one item changes, in words. */
+function describeChange(change) {
+  if (change.what === 'reading') {
+    const where = change.place ? 'in one place' : change.song ? 'in the song' : 'in every song';
+    return `${change.text} ${change.after ?? 'as the app reads it'} (${languageName(change.language)}, ${where})`;
+  }
+  const what = change.what === 'line' ? 'a line' : 'the song';
+  return change.after ? `${what} in ${languageName(change.after)}` : `${what} no longer marked`;
+}
+
+function beforeChange(change) {
+  if (change.outcome === 'new') return '';
+  if (change.before === null) return 'taken back';
+  return change.what === 'reading' ? change.before : languageName(change.before);
+}
+
+function showUpload(report) {
+  const changing = report.counts.new + report.counts.newer;
+  $('#corrections-apply').hidden = changing === 0;
+  $('#corrections-cancel').hidden = false;
+  $('#corrections-preview').replaceChildren(
+    ...[
+      el('div', { class: 'desc', style: 'margin-top: 10px', text: `${correctionsSummary(report)}.` }),
+      changing === 0 ? el('div', { class: 'desc', text: 'Nothing here that is not already held.' }) : null,
+      report.changes.length > 0
+        ? el('table', { style: 'margin-top: 10px' }, [
+            el('thead', {}, [
+              el('tr', {}, ['Song', 'Becomes', 'Was'].map((text) => el('th', { text }))),
+            ]),
+            el(
+              'tbody',
+              {},
+              report.changes.map((change) =>
+                el('tr', {}, [
+                  el('td', { text: change.song ? songName(change.song) : 'Every song' }),
+                  el('td', { text: describeChange(change) }),
+                  el('td', { class: 'desc', text: beforeChange(change) }),
+                ]),
+              ),
+            ),
+          ])
+        : null,
+      changing > report.changes.length
+        ? el('div', { class: 'desc', text: `And ${changing - report.changes.length} more.` })
+        : null,
+      ...report.skipped.map((item) => el('div', { class: 'desc mono', text: `skipped ${item.where}: ${item.why}` })),
+      report.counts.skipped > report.skipped.length
+        ? el('div', { class: 'desc', text: `And ${report.counts.skipped - report.skipped.length} more skipped.` })
+        : null,
+    ].filter(Boolean),
+  );
+}
+
+function songName(song) {
+  const title = song.title || song.isrc || song.spotifyId || '(no title)';
+  return song.artist ? `${song.artist} — ${title}` : title;
+}
+
+async function loadCorrections() {
+  corrections = await api('/admin/api/corrections');
+  renderCorrections();
+}
+
+function takeBackButton(text, body, ask) {
+  return el('button', {
+    class: 'action danger',
+    text,
+    onclick: async () => {
+      if (ask && !confirm(ask)) return;
+      try {
+        await api('/admin/api/corrections/take-back', { method: 'POST', body: JSON.stringify(body) });
+        toast('Taken back');
+      } catch (error) {
+        toast(error.message, true);
+      }
+      await loadCorrections();
+    },
+  });
+}
+
+/** One song's corrections, or with `song` null the ones for every song. */
+function correctionsCard(song, name, readings) {
+  const ref = song?.ref ?? null;
+  const row = (what, item, value, at, detail) =>
+    el('tr', {}, [
+      el('td', {}, [
+        el('span', { text: what }),
+        value === null ? el('span', { class: 'pill absent', text: 'taken back', style: 'margin-left: 8px' }) : null,
+      ]),
+      el('td', { text: value ?? '' }),
+      el('td', { class: 'desc', text: detail }),
+      el('td', { class: 'desc', text: at > 0 ? when(at) : 'some time ago' }),
+      el('td', {}, [value === null ? null : takeBackButton('Take back', { song: ref, ...item })]),
+    ]);
+
+  const rows = [
+    ...(song?.language
+      ? [row('The song', { what: 'language' }, song.language.language && languageName(song.language.language), song.language.at, '')]
+      : []),
+    ...(song?.lines ?? []).map((line) =>
+      row('A line', { what: 'line', item: line.line }, line.language && languageName(line.language), line.at, line.line),
+    ),
+    ...readings.map((fix) =>
+      row(
+        fix.text,
+        { what: 'reading', item: fix.item },
+        fix.reading,
+        fix.at,
+        [languageName(fix.language), fix.from ? `not ${fix.from}` : null, fix.line ? 'in one place' : null].filter(Boolean).join(', '),
+      ),
+    ),
+  ];
+  const held =
+    readings.some((fix) => fix.reading !== null) ||
+    Boolean(song?.language?.language) ||
+    (song?.lines ?? []).some((line) => line.language !== null);
+
+  return el('div', { class: 'card', style: 'padding: 0; overflow: hidden' }, [
+    el('div', { class: 'inline', style: 'padding: 12px 14px; justify-content: space-between' }, [
+      el('div', { class: 'title', text: name }),
+      held
+        ? takeBackButton('Take all back', { song: ref, what: 'all' }, `Take back every correction for ${name}? Every phone stops using them.`)
+        : null,
+    ]),
+    el('table', {}, [el('tbody', {}, rows)]),
+  ]);
+}
+
+function renderCorrections() {
+  const wanted = $('#corrections-search').value.trim().toLowerCase();
+  const says = (...texts) => !wanted || texts.some((text) => text?.toLowerCase().includes(wanted));
+  const everywhere = corrections.everywhere.filter((fix) => says(fix.text, fix.reading, fix.from));
+  const songs = corrections.songs.filter((song) =>
+    says(song.title, song.artist, song.album, song.isrc, song.spotifyId, ...song.readings.map((fix) => fix.text)),
+  );
+  const cards = [
+    everywhere.length > 0 ? correctionsCard(null, 'Every song', everywhere) : null,
+    ...songs.slice(0, CORRECTIONS_SHOWN).map((song) => correctionsCard(song, songName(song), song.readings)),
+    songs.length > CORRECTIONS_SHOWN
+      ? el('p', { class: 'hint', text: `And ${songs.length - CORRECTIONS_SHOWN} more songs. Search to narrow them down.` })
+      : null,
+    everywhere.length + songs.length === 0
+      ? el('p', { class: 'hint', text: wanted ? 'Nothing held that matches.' : 'None held yet.' })
+      : null,
+  ];
+  $('#corrections-list').replaceChildren(...cards.filter(Boolean));
+}
+
+$('#corrections-search').addEventListener('input', renderCorrections);
+
+$('#corrections-file').addEventListener('change', async () => {
+  const file = $('#corrections-file').files[0];
+  if (!file) return forgetUpload();
+  try {
+    const text = await file.text();
+    const report = await api('/admin/api/corrections/preview', { method: 'POST', body: text });
+    correctionsUpload = text;
+    showUpload(report);
+  } catch (error) {
+    forgetUpload();
+    toast(error.message, true);
+  }
+});
+
+$('#corrections-cancel').addEventListener('click', forgetUpload);
+
+$('#corrections-apply').addEventListener('click', async () => {
+  if (correctionsUpload === null) return;
+  try {
+    const report = await api('/admin/api/corrections', { method: 'POST', body: correctionsUpload });
+    forgetUpload();
+    toast(`Corrections: ${correctionsSummary(report)}`);
+  } catch (error) {
+    toast(error.message, true);
+  }
+  await loadCorrections();
+});
 
 // ---- users ----------------------------------------------------------------
 

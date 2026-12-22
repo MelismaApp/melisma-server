@@ -487,6 +487,15 @@ export class Store {
 
       CREATE INDEX IF NOT EXISTS language_tags_isrc ON language_tags (isrc);
 
+      -- What listeners have corrected about how songs are read: one document, in the form it is served.
+      -- See src/corrections.ts. In a table of its own so nothing done to the lyrics reaches it.
+      CREATE TABLE IF NOT EXISTS corrections (
+        id         INTEGER PRIMARY KEY CHECK (id = 1),
+        document   TEXT NOT NULL,
+        etag       TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
       -- A player's own track id and the ISRC it resolved to, so each id is asked about once for everyone.
       -- A null isrc is the service answering that it has none, kept so it is not asked on every play.
       CREATE TABLE IF NOT EXISTS player_ids (
@@ -1138,6 +1147,27 @@ export class Store {
            resolved_at = excluded.resolved_at`,
       )
       .run(service, id, isrc, at);
+  }
+
+  corrections(): { document: string; etag: string } | null {
+    return (
+      (this.db.prepare('SELECT document, etag FROM corrections').get() as { document: string; etag: string } | undefined) ??
+      null
+    );
+  }
+
+  correctionsEtag(): string | null {
+    return (this.db.prepare('SELECT etag FROM corrections').get() as { etag: string } | undefined)?.etag ?? null;
+  }
+
+  saveCorrections(document: string, etag: string, at = Date.now()): void {
+    this.db
+      .prepare(
+        `INSERT INTO corrections (id, document, etag, updated_at) VALUES (1, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           document = excluded.document, etag = excluded.etag, updated_at = excluded.updated_at`,
+      )
+      .run(document, etag, at);
   }
 
   /** Every tag, newest first, for exporting. */

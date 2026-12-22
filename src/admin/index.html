@@ -40,6 +40,7 @@
         <button data-tab="cache">Cache</button>
         <button data-tab="try" data-admin>Try a track</button>
         <button data-tab="log" data-admin>Log</button>
+        <button data-tab="corrections" data-admin>Corrections</button>
         <button data-tab="users" data-admin>Users</button>
         <button data-tab="settings" data-admin>Settings</button>
       </nav>
@@ -493,6 +494,30 @@
             </div>
           </div>
           <div class="card" id="log"></div>
+        </section>
+
+        <!-- ---- corrections ------------------------------------------------ -->
+        <section id="tab-corrections" hidden>
+          <h2>Corrections</h2>
+          <p class="hint">
+            How songs are read, as corrected on a phone: a character said another way, or a line or song
+            marked as Mandarin, Hokkien or Cantonese. In the app, <strong>Language → Export my
+            corrections</strong> makes the file; every phone then fetches what is held here. Upload one as
+            often as you like: the later of two choices stands, so nothing is added twice.
+          </p>
+          <div class="card">
+            <div class="title">Upload a file from the app</div>
+            <div class="inline" style="margin-top: 10px">
+              <input type="file" id="corrections-file" accept=".json,application/json" />
+              <button class="action primary" id="corrections-apply" hidden>Add these</button>
+              <button class="action" id="corrections-cancel" hidden>Cancel</button>
+            </div>
+            <div id="corrections-preview"></div>
+          </div>
+          <div class="inline" style="margin: 18px 0 10px">
+            <input type="search" id="corrections-search" placeholder="Song, artist or character" />
+          </div>
+          <div id="corrections-list"></div>
         </section>
 
         <!-- ---- users ------------------------------------------------------ -->

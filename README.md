@@ -262,6 +262,7 @@ GET  /v1/lyrics?title=&artist=&album=&durationMs=&spotifyId=&isrc=&playerId=
 POST /v1/warm        {title, artist, album, durationMs, spotifyId?}
 POST /v1/contribute  {track:{…}, provider, format:"lrc"|"ttml"|"json", body}
 PUT  /v1/language    {spotifyId?, isrc?, title, artist, language:"nan"|"zh"|"yue"|null}
+GET  /v1/corrections
 ```
 
 A lookup returns TTML in an envelope — `{status, data:{format, lyrics, source, providerName}}` —
@@ -269,7 +270,9 @@ which is what the app expects and any other lyrics server could produce. `format
 structured model with its provenance and candidate list; `format=ttml` the bare file. Both are
 refused for lyrics that came through Spicy Lyrics, which are served in the envelope only. `X-Cache` is
 `cache`, `remerge`, `network` or `absent`. A tagged song's language comes as `X-Lyrics-Language` and
-`X-Lyrics-Language-Source`; only the admin key can tag one.
+`X-Lyrics-Language-Source`; only the admin key can tag one. `/v1/corrections` is how songs are read,
+as corrected on a phone and uploaded on the admin page: see
+[Corrections](docs/CACHE-SERVER.md#corrections).
 
 Authentication follows what a route can reach: `/admin/*` always needs the key, since it is the only
 surface that can read a credential, while a lookup is let through from your own network. A user key
