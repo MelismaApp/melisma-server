@@ -174,6 +174,35 @@ test('a reading is spelled in any of the three romanizations', () => {
   }
 });
 
+const ja = (text: string, from: string | undefined, reading: string | null, at: number, extra: Item = {}) =>
+  ({ language: 'ja', text, ...(from ? { from } : {}), reading, at, ...extra });
+
+test('a Japanese reading is hiragana for the whole of what it is for', () => {
+  const place = { line: LINE, position: 0 };
+  const good = [
+    ja('宇宙', 'うちゅう', 'そら', 1), ja('宇宙', 'うちゅう', 'そら', 1, place), ja('行く', undefined, 'ゆく', 1),
+    ja('赤い空', 'あかいそら', 'ー', 1), ja('私', 'わたし', 'あ'.repeat(30), 1), ja('運命', 'うんめい', null, 1), ja('一', 'いち', 'ぁゖ', 1),
+  ];
+  const { everywhere, songs } = merged(file([song({ readings: good })], good.filter((item) => !('line' in item))));
+  assert.deepEqual(songs[0]!.readings, good, 'as it was sent');
+  assert.equal(everywhere.length, good.length - 1);
+
+  for (const reading of ['ソラ', 'sora', 'そ ら', ' そら', 'そら ', '', '空', 'そら1', 'そら゛', 'あ'.repeat(31)]) {
+    assert.deepEqual(merged(file([], [ja('宇宙', 'うちゅう', reading, 1)])).everywhere, [], JSON.stringify(reading));
+  }
+  assert.deepEqual(merged(file([], [fix('そ ら', 1, { text: '宇宙', language: 'zh' })])).everywhere.length, 1, 'and Chinese is held to its own rule');
+});
+
+test('Japanese has 後 and 后 as two words, where Chinese has one', () => {
+  const count = (...items: Item[]) => merged(file([], items)).everywhere.length;
+  assert.equal(count(ja('後', 'あと', 'のち', 1), ja('后', 'あと', 'きさき', 2)), 2);
+  assert.equal(count(fix('hòu', 1, { text: '後', from: 'x' }), fix('hōu', 2, { text: '后', from: 'x' })), 1);
+  // Otherwise the same item by the same rules.
+  assert.equal(count(ja('私', 'わたし', 'あたし', 1), ja('私', 'わたくし', 'あたし', 2)), 2, 'one character, by what it was');
+  assert.equal(count(ja('宇宙', 'うちゅう', 'そら', 1), ja('宇宙', undefined, 'ほし', 2)), 1, 'a word, whatever it was');
+  assert.equal(count(ja('了', 'りょう', 'おわり', 1), fix('liǎo', 1, { from: 'りょう' })), 2, 'and not the Chinese one');
+});
+
 test('a song is known by either id, or by its name and length', () => {
   const base: SongIdentity = { title: 'A Song', artist: 'Someone', album: '', durationMs: 200_000, spotifyId: SP1, isrc: ISRC };
   const bare: SongIdentity = { title: ' a song', artist: 'SOMEONE ', album: '', durationMs: 203_000 };
@@ -609,6 +638,25 @@ test('a tag whose names are longer than a file may hold does not cost the song i
   assert.equal(songs[0]!.readings!.length, 1);
   await tag(null, { ...TRACK, title: 'y'.repeat(501), spotifyId: SP2 });
   assert.equal((await served()).songs.length, 1);
+});
+
+test('a song or a line is never marked Japanese, and a Japanese reading says nothing of the song', async () => {
+  const report = (await (
+    await upload(
+      file([{ ...TRACK, language: { language: 'ja', at: 5 }, lines: [{ line: LINE, language: 'ja', at: 5 }], readings: [ja('宇宙', 'うちゅう', 'そら', 5)] }]),
+    )
+  ).json()) as { counts: Item; skipped: Array<{ where: string }>; changes: Item[] };
+  assert.deepEqual(report.skipped.map((item) => item.where), ['songs[0].language', 'songs[0].lines[0]']);
+  assert.deepEqual(report.changes.map((change) => [change.what, change.language, change.after]), [['reading', 'ja', 'そら']]);
+  const [only] = (await served()).songs;
+  assert.deepEqual([only!.language, only!.lines, only!.readings!.length], [undefined, undefined, 1]);
+  assert.equal(await languageHeader(), null);
+  assert.deepEqual(app.store.languageTags(), []);
+  assert.equal((await tag('ja')).status, 400);
+
+  // Held and taken back like any other.
+  await back({ song: (await listed()).songs[0]!.ref, what: 'all' });
+  assert.equal((await served()).songs[0]!.readings![0]!.reading, null);
 });
 
 test('a language taken back in a file clears the tag', async () => {

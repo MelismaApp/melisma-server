@@ -327,7 +327,10 @@ still matches it, or `404` when nothing has been uploaded. The rest is the admin
         "line": "6239d7762c25f04f", "position": 3, "at": 1797800000000 }
     ]
   }],
-  "everywhere": [{ "language": "zh", "text": "著", "from": "zhe", "reading": "zhuó", "at": 1797800000000 }]
+  "everywhere": [
+    { "language": "zh", "text": "著", "from": "zhe", "reading": "zhuó", "at": 1797800000000 },
+    { "language": "ja", "text": "宇宙", "from": "うちゅう", "reading": "そら", "at": 1797800000000 }
+  ]
 }
 ```
 
@@ -337,8 +340,11 @@ still matches it, or `404` when nothing has been uploaded. The rest is the admin
   page stores that too, later than what it replaces: an item merely removed would return with the next
   file or phone that still had it.
 - **The same item**: for `lines`, the song and `line`. For `readings`, the song or `everywhere`,
-  `language`, `text` in Simplified, then `line` and `position`, or with no line `from` when `text` is
-  one character.
+  `language`, `text` in Simplified (as it is for Japanese, where 後 and 后 are two words), then `line`
+  and `position`, or with no line `from` when `text` is one character.
+- **What a reading is**: pinyin, Tâi-lô or Jyutping, one syllable to a character; for Japanese (`ja`)
+  hiragana for the whole of `text`, 1 to 30 of them, `ー` included. Japanese is only a reading's
+  language: a song or a line marked `ja` is skipped, and none is ever told on a lookup.
 - **The same song**: by `isrc`, by `spotifyId`, or by title and artist ignoring case, with lengths
   within three seconds or one unknown. Any one is enough, and ids that differ do not make two songs: a
   single and its album have a Spotify id each and are sung the same. Entries found to be one song

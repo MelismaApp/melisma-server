@@ -36,6 +36,15 @@ const LINE = /^[0-9a-f]{16}$/;
 /** Letters with whatever marks they carry, and a tone number for Jyutping. As the app checks it. */
 const SYLLABLE = /^[\p{L}\p{M}]{1,12}[0-9]?$/u;
 
+/** A Japanese reading: hiragana, and the mark that lengthens a vowel. */
+const KANA = /^[\u3041-\u3096\u30fc]{1,30}$/;
+
+/**
+ * What a reading can be corrected in. Japanese is not among the languages a song or a line can be
+ * marked as (`Language`): a song in Japanese says so by itself.
+ */
+type SpokenLanguage = Language | 'ja';
+
 /** A value and when it was chosen. Null is the choice to have none, and is kept like any other. */
 interface Chosen {
   language: Language | null;
@@ -52,9 +61,10 @@ export interface SongIdentity {
 }
 
 interface ReadingFix {
-  language: Language;
+  language: SpokenLanguage;
   text: string;
   from?: string;
+  /** A syllable to each character of `text`, or for Japanese the kana for all of it. */
   reading: string | null;
   line?: string;
   position?: number;
@@ -192,7 +202,8 @@ function newer(held: { at: number } | undefined, incoming: { at: number }): bool
 function readingId(fix: ReadingFix): string {
   return JSON.stringify([
     fix.language,
-    foldHan(fix.text),
+    // Chinese is written in two scripts and is one word in both. Japanese has 後 and 后 as two.
+    fix.language === 'ja' ? fix.text : foldHan(fix.text),
     fix.line ?? (fix.text.length === 1 ? (fix.from ?? null) : null),
     fix.position ?? null,
   ]);
@@ -343,19 +354,24 @@ function readChosen(json: Json, latest: number): Chosen | string {
 }
 
 function readFix(json: Json, latest: number): ReadingFix | string {
-  if (!isLanguage(json.language)) return 'not a language this knows';
+  const { language } = json;
+  if (language !== 'ja' && !isLanguage(language)) return 'not a language this knows';
   const { text, line, position } = json;
   if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT) return 'no characters it is for';
   const from = word(json.from, MAX_READING);
   if (from === null) return 'a reading it was changed from that is not one';
   if (json.reading !== null && !word(json.reading, MAX_READING)) return 'no reading';
   const reading = json.reading as string | null;
-  const syllables = reading?.split(' ') ?? [];
-  if (reading !== null && syllables.length !== text.length) return 'not one syllable to a character';
-  if (!syllables.every((syllable) => SYLLABLE.test(syllable))) return 'not a reading';
+  if (reading !== null && language === 'ja') {
+    if (!KANA.test(reading)) return 'not a reading in hiragana';
+  } else if (reading !== null) {
+    const syllables = reading.split(' ');
+    if (syllables.length !== text.length) return 'not one syllable to a character';
+    if (!syllables.every((syllable) => SYLLABLE.test(syllable))) return 'not a reading';
+  }
   if (!isTime(json.at, latest)) return 'no time it was chosen';
 
-  const fix: ReadingFix = { language: json.language, text, ...(from ? { from } : {}), reading, at: json.at };
+  const fix: ReadingFix = { language, text, ...(from ? { from } : {}), reading, at: json.at };
   if (line === undefined || line === null) return position === undefined || position === null ? fix : 'a position in no line';
   if (typeof line !== 'string' || !LINE.test(line)) return 'not a line digest';
   if (!Number.isSafeInteger(position) || (position as number) < 0) return 'no position in the line';
@@ -392,7 +408,7 @@ export interface Change {
   /** Null for a reading for every song. */
   song: { title: string; artist: string } | null;
   what: 'language' | 'line' | 'reading';
-  language?: Language;
+  language?: SpokenLanguage;
   text?: string;
   /** Whether a reading is for one place rather than the whole song. */
   place?: boolean;

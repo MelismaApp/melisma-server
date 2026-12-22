@@ -2090,7 +2090,10 @@ let corrections = { songs: [], everywhere: [] };
 
 const CORRECTIONS_SHOWN = 100;
 
-const languageName = (language) => (language ? (LANGUAGE_NAMES[language] ?? language) : 'none');
+/** Japanese as well, which a reading can be in and a song cannot be tagged as. */
+const CORRECTED_LANGUAGES = { ...LANGUAGE_NAMES, ja: 'Japanese' };
+
+const languageName = (language) => (language ? (CORRECTED_LANGUAGES[language] ?? language) : 'none');
 
 function forgetUpload() {
   $('#corrections-file').value = '';
