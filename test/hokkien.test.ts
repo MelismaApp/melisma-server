@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { AddressInfo } from 'node:net';
 
-import { hokkienScore, isHokkien } from '../src/hokkien.ts';
+import { foldHan, hokkienScore, isHokkien, MARKERS } from '../src/hokkien.ts';
 import { createApp, start, type App } from '../src/server.ts';
 import { MERGE_VERSION } from '../src/merge.ts';
 import { line, type MergedDocument } from '../src/model.ts';
@@ -54,6 +54,36 @@ test('when the score is unsure, two Hokkien-only words decide it', () => {
 
   // 佇立 is Mandarin, so its 佇 is not counted.
   assert.equal(hokkienScore([...mostlyMandarin.slice(0, -1), '佇立佇立'])!.markers, 0);
+});
+
+test('a Hokkien pop song in mostly shared characters is told by a few of its words', () => {
+  const song = ['我甲意妳穿紅色的外套', '阮的心內只有妳的笑容', '這個世界的感覺真快樂', '我用力唱歌給妳聽', '讓我們看看明天的太陽'];
+  assert.equal(isHokkien(song), true);
+  assert.equal(isHokkien([...song.slice(2), ...song.slice(2)]), false, 'without them it could be either');
+});
+
+test('Mandarin with a Hokkien word inside one of its own is still Mandarin', () => {
+  // 在乎你 and 在乎我, around 乎你 and 乎我.
+  assert.equal(
+    isHokkien(['我在乎你的感覺', '你在乎我的未來', '想要看看海邊的月光', '心內的花開滿山', '有人來到這個所在']),
+    false,
+  );
+  const shared = ['這個世界的感覺真快樂', '我用力唱歌給妳聽', '讓我們看看明天的太陽', '想要看看海邊的月光'];
+  // 靠攏 and 收攏, around 攏; 衣袂, around 袂.
+  assert.equal(isHokkien([...shared, '你的手慢慢向我靠攏', '他把散開的花收攏', '風吹過你的衣袂']), false);
+});
+
+test('one Hokkien word once is not enough', () => {
+  const shared = ['這個世界的感覺真快樂', '我用力唱歌給妳聽', '讓我們看看明天的太陽', '想要看看海邊的月光'];
+  assert.equal(isHokkien([...shared, '花攏是紅色的']), false);
+  assert.equal(isHokkien([...shared, '花攏是紅色的', '越頭看到你']), true);
+});
+
+test('no Hokkien word contains another, which would count it twice', () => {
+  for (const word of MARKERS) {
+    assert.equal(foldHan(word), word, 'in Simplified, as the text is');
+    for (const other of MARKERS) assert.ok(word === other || !word.includes(other), `${word} contains ${other}`);
+  }
 });
 
 test('too little text decides nothing', () => {
