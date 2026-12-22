@@ -244,6 +244,31 @@ label.field > span { display: block; font-size: 13px; margin-bottom: 5px; }
 label.field > .note { color: var(--muted); font-size: 12px; margin-top: 5px; }
 
 .inline { display: flex; gap: 8px; align-items: center; }
+.inline[hidden] { display: none; }
+
+/*
+ * A file to upload. The browser's own control lies over the whole of it, unseen: clicking, dropping
+ * and the keyboard all work as they do for any file field, and none of its looks show.
+ */
+.drop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin-top: 12px;
+  padding: 22px 16px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  text-align: center;
+}
+.drop[hidden] { display: none; }
+.drop:hover, .drop:focus-within, .drop.over { border-color: var(--accent); }
+.drop.over { background: var(--panel-2); }
+.drop strong { color: var(--accent); font-weight: 600; }
+.drop input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+#corrections-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 
 /* Toggle */

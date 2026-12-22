@@ -2103,7 +2103,8 @@ function forgetUpload() {
 function clearUpload() {
   correctionsUpload = null;
   $('#corrections-apply').hidden = true;
-  $('#corrections-cancel').hidden = true;
+  $('#corrections-drop').hidden = false;
+  $('#corrections-chosen').hidden = true;
   $('#corrections-preview').replaceChildren();
 }
 
@@ -2130,7 +2131,6 @@ function beforeChange(change) {
 function showUpload(report) {
   const changing = report.counts.new + report.counts.newer;
   $('#corrections-apply').hidden = !report.changed;
-  $('#corrections-cancel').hidden = false;
   $('#corrections-preview').replaceChildren(
     ...[
       el('div', { class: 'desc', style: 'margin-top: 10px', text: `${correctionsSummary(report)}.` }),
@@ -2273,6 +2273,9 @@ $('#corrections-file').addEventListener('change', async () => {
   clearUpload();
   const file = $('#corrections-file').files[0];
   if (!file) return;
+  $('#corrections-name').textContent = file.name;
+  $('#corrections-drop').hidden = true;
+  $('#corrections-chosen').hidden = false;
   const chosen = () => $('#corrections-file').files[0] === file;
   try {
     const text = await file.text();
@@ -2288,6 +2291,10 @@ $('#corrections-file').addEventListener('change', async () => {
 });
 
 $('#corrections-cancel').addEventListener('click', forgetUpload);
+
+for (const [event, over] of [['dragenter', true], ['dragover', true], ['dragleave', false], ['drop', false]]) {
+  $('#corrections-drop').addEventListener(event, () => $('#corrections-drop').classList.toggle('over', over));
+}
 
 $('#corrections-apply').addEventListener('click', async () => {
   const adding = correctionsUpload;

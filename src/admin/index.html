@@ -507,10 +507,15 @@
           </p>
           <div class="card">
             <div class="title">Upload a file from the app</div>
-            <div class="inline" style="margin-top: 10px">
+            <label class="drop" id="corrections-drop">
               <input type="file" id="corrections-file" accept=".json,application/json" />
+              <span><strong>Choose a file</strong> or drop it here</span>
+              <span class="desc">You will see what it changes before anything is added.</span>
+            </label>
+            <div class="inline" id="corrections-chosen" style="margin-top: 10px" hidden>
+              <span class="grow mono" id="corrections-name"></span>
+              <button class="action" id="corrections-cancel">Cancel</button>
               <button class="action primary" id="corrections-apply" hidden>Add these</button>
-              <button class="action" id="corrections-cancel" hidden>Cancel</button>
             </div>
             <div id="corrections-preview"></div>
           </div>
